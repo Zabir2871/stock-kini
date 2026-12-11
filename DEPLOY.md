@@ -1,0 +1,178 @@
+# Deploying Stock Kini
+
+Stock Kini is a Next.js 16 app with a PostgreSQL database. It needs two things wherever it runs:
+
+| Setting | What it is |
+| --- | --- |
+| `DATABASE_URL` | Connection string of a Postgres database |
+| `AUTH_SECRET` | A long random string that signs logins |
+
+Optional: `SUPERUSER_NAME` / `SUPERUSER_PASSWORD` (default **Zabir** / **54105410**), `CRON_SECRET`, `DATABASE_SSL=0` for a local Postgres without SSL.
+
+The app creates its own tables and the superuser the first time it is opened. You do not have to run any SQL by hand.
+
+Make a random secret with:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+---
+
+## Part A: Vercel (free Hobby plan)
+
+You need a free GitHub account and a free Vercel account (sign in to Vercel with GitHub).
+
+### 1. Put the code on GitHub
+
+1. Unzip `stock-kini.zip`.
+2. On github.com, click **New repository**, name it `stock-kini`, keep it **Private**, and create it without a README.
+3. In a terminal inside the unzipped folder:
+
+```bash
+git init
+git add .
+git commit -m "Stock Kini"
+git branch -M main
+git remote add origin https://github.com/<your-username>/stock-kini.git
+git push -u origin main
+```
+
+(No terminal? On the empty repository page choose **uploading an existing file** and drag in everything from the folder except `node_modules`.)
+
+### 2. Create the project on Vercel
+
+1. Go to vercel.com → **Add New… → Project** → pick the `stock-kini` repository → **Import**.
+2. Framework preset: **Next.js** (detected automatically). Leave build settings as they are.
+3. Do **not** deploy yet; first add the database (step 3). If you already clicked Deploy, that is fine: the first deploy will just show “database is not reachable” until step 3 is done and you redeploy.
+
+### 3. Add a free Postgres database (Neon)
+
+1. In the Vercel project, open the **Storage** tab → **Create Database** → choose **Neon** (Serverless Postgres) → **Continue**.
+2. Plan: **Free**. Region: **Singapore (ap-southeast-1)**, the closest to Dhaka. Name it `stockkini`.
+3. Connect it to the project for **Production**, **Preview** and **Development**.
+
+Vercel now adds `DATABASE_URL` (and a few `PG…` variables) to the project automatically. Stock Kini uses `DATABASE_URL`.
+
+### 4. Add the other environment variables
+
+Project → **Settings → Environment Variables**. Add:
+
+| Name | Value |
+| --- | --- |
+| `AUTH_SECRET` | the random string from above |
+| `CRON_SECRET` | another random string |
+| `SUPERUSER_PASSWORD` | `54105410` (or a new password of your choice) |
+
+### 5. Deploy
+
+**Deployments → Redeploy** (or push any commit). When it finishes, open the URL Vercel gives you, e.g. `https://stock-kini-yourname.vercel.app`.
+
+### 6. First run: load market data
+
+1. Sign in as **Zabir** / **54105410**.
+2. Go to **Superuser → Market data**:
+   1. **Refresh live prices**: fills the market board with today's DSE prices.
+   2. **Load price history**: pick the date range you need (for the assignment, at least from the start of the semester; one or two years makes the charts and forecasts much better) and press the button. It loads one month per request, so keep the tab open; a year takes a few minutes.
+   3. **Load company profiles**: names, industries, categories, EPS, NAV, P/E and websites (websites are used to fetch each company's logo). Needed for the sector and industry indices. About 400 companies, a few minutes.
+   4. **Update index members**: marks which shares are in DSEX, DS30 and DSES.
+3. Check **Trading rules** and change anything your instructor specifies (commission, starting balance, per-day limits, whether back-dated trades are allowed).
+4. Share the URL with classmates. They create their own accounts on the sign-up page.
+
+### What runs automatically
+
+* **While someone has Stock Kini open** during DSE hours, the server fetches fresh prices at most every 30 seconds and fills open limit orders.
+* **Every trading day at about 15:30 Dhaka time** a Vercel Cron job (`vercel.json`) stores the closing prices and index values, fills any missing days, refreshes a few company profiles and expires unfilled orders. On the Hobby plan Vercel runs cron jobs **once per day**, and it may start any time **within the scheduled hour**, which is fine here.
+* Closing prices are also stored the first time anyone opens the app after the bell, so a missed cron run does not lose a day.
+
+### Free-tier limits to know
+
+* **Neon Free**: 1 GB of storage per project. Stock Kini uses about 15 to 20 MB per year of DSE history, so several years fit easily. The database sleeps after 5 minutes without use; the first page after a pause takes a second or two longer.
+* **Vercel Hobby**: functions can run up to 300 seconds; Stock Kini keeps every request under 60 seconds by loading history month by month. Hobby is for personal, non-commercial projects, which a class assignment is.
+* The region is pinned to Singapore (`"regions": ["sin1"]` in `vercel.json`) so requests to DSE and to Neon are fast. If you pick a different Neon region, change it there too.
+
+### Troubleshooting on Vercel
+
+| You see | Do this |
+| --- | --- |
+| “The database is not reachable” | `DATABASE_URL` is missing or wrong. Check Settings → Environment Variables, then redeploy. |
+| “AUTH_SECRET must be set” | Add `AUTH_SECRET` (16+ characters) and redeploy. |
+| Market board says the last attempt to reach DSE failed | DSE's site may be down or changed. Look at Superuser → Market data → **DSE connection** for the exact error. Stock Kini tries DSE's current site (dse.com.bd) and then the legacy site (old.dsebd.org). You can set `DSE_BASE_URL` / `DSE_LEGACY_URL` if DSE moves again, or import prices from CSV in the same screen. |
+| Logos show as coloured initials | That company has no website on its DSE profile yet, or its site has no icon. Upload the official logo in Superuser → **Companies & logos**. |
+| Cron job not running | Vercel → project → **Settings → Cron Jobs** should list `/api/cron/daily`. You can run the same work any time with **Run the daily close job now**. |
+
+---
+
+## Part B: Run it on your own computer
+
+### 1. Install the tools
+
+* **Node.js 20.9 or newer** (LTS from nodejs.org). Check with `node -v`.
+* **PostgreSQL 14 or newer**, one of:
+  * **Windows / macOS**: the installer from postgresql.org (remember the password you set for the `postgres` user), or
+  * **Docker**: `docker run -d --name stockkini-db -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=stockkini -p 5432:5432 postgres:16`, or
+  * **No local Postgres at all**: create a free Neon project at neon.com and use its connection string.
+
+### 2. Create the database
+
+With the postgresql.org installer, open **SQL Shell (psql)** or pgAdmin and run:
+
+```sql
+CREATE DATABASE stockkini;
+```
+
+(The Docker command above already created it.)
+
+### 3. Configure
+
+In the unzipped `stock-kini` folder, copy `.env.example` to `.env` and edit it:
+
+```
+DATABASE_URL=postgres://postgres:YOUR_PASSWORD@localhost:5432/stockkini
+AUTH_SECRET=paste-a-random-string-here
+SUPERUSER_NAME=Zabir
+SUPERUSER_PASSWORD=54105410
+CRON_SECRET=another-random-string
+```
+
+### 4. Install and start
+
+```bash
+npm install
+npm run db:setup      # optional: creates tables and the superuser now and confirms the connection
+npm run dev           # development mode, http://localhost:3000
+```
+
+For a faster, production-like run:
+
+```bash
+npm run build
+npm start             # http://localhost:3000
+```
+
+Then follow **Part A, step 6** to load market data.
+
+### 5. Daily closing prices on your own computer
+
+There is no Vercel Cron locally. Either:
+
+* open Stock Kini once after 14:00 on trading days (closing prices are stored on that visit), or
+* press **Superuser → Market data → Run the daily close job now**, or
+* schedule a request to `http://localhost:3000/api/cron/daily?secret=YOUR_CRON_SECRET` (Windows Task Scheduler or `cron`), e.g. daily at 15:30.
+
+### 6. Using it from your phone on the same Wi-Fi
+
+Start with `npm run dev -- -H 0.0.0.0`, find your computer's IP (`ipconfig` on Windows), and open `http://<that-ip>:3000` on the phone. On Android you can then use Chrome's menu → **Add to Home screen** to get an app icon.
+
+---
+
+## Backups
+
+* Every user can download a full backup (JSON) from **Account → Backups** or **Reports**, and import it again on any Stock Kini installation (merge or replace).
+* For the whole database, use Neon's built-in restore points, or locally `pg_dump stockkini > stockkini.sql`.
+
+## Security notes
+
+* Change the superuser password after the first login if the URL will be shared widely (set `SUPERUSER_PASSWORD` before the first run, or change it in Account → Password).
+* Passwords are stored as bcrypt hashes; one-tap logins store only a hash of the device token.
+* Never commit your `.env` file. It is already in `.gitignore`.

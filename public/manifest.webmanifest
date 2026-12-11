@@ -1,0 +1,10 @@
+{
+  "name": "Stock Kini",
+  "short_name": "Stock Kini",
+  "description": "DSE practice trading with real prices",
+  "start_url": "/market",
+  "display": "standalone",
+  "background_color": "#eef2f0",
+  "theme_color": "#17324d",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,503 @@
+@import "tailwindcss";
+@import "@fontsource/atkinson-hyperlegible/400.css";
+@import "@fontsource/atkinson-hyperlegible/700.css";
+@import "@fontsource/barlow-semi-condensed/400.css";
+@import "@fontsource/barlow-semi-condensed/500.css";
+@import "@fontsource/barlow-semi-condensed/600.css";
+@import "@fontsource/barlow-semi-condensed/700.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+  Stock Kini palette
+  ink     #18212B  text
+  paper   #EEF2F0  page background, a cool green-grey
+  rail    #17324D  navigation rail, deep river blue
+  accent  #E9A23B  marigold: focus, selection, the price tape
+  up      #12805C  down #C2412D
+*/
+:root {
+  --paper: #eef2f0;
+  --surface: #ffffff;
+  --surface-2: #f6f8f7;
+  --line: #d8dfdc;
+  --line-strong: #b9c4c0;
+  --ink: #18212b;
+  --muted: #5b6a72;
+  --faint: #8a979e;
+  --rail: #17324d;
+  --rail-ink: #c9d6e2;
+  --accent: #e9a23b;
+  --accent-ink: #5a3a06;
+  --accent-soft: #fbecd2;
+  --up: #12805c;
+  --up-soft: #def2ea;
+  --down: #c2412d;
+  --down-soft: #f8e1dc;
+  --flat: #7a8790;
+  --chart-grid: #e3e8e6;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --paper: #0e161e;
+  --surface: #15202a;
+  --surface-2: #1a2632;
+  --line: #243341;
+  --line-strong: #34495a;
+  --ink: #e4eaee;
+  --muted: #98a7b1;
+  --faint: #6c7c87;
+  --rail: #0a1521;
+  --rail-ink: #9fb2c4;
+  --accent: #f0b04f;
+  --accent-ink: #2b1b02;
+  --accent-soft: #3a2c14;
+  --up: #3cb88a;
+  --up-soft: #12352a;
+  --down: #ec6a55;
+  --down-soft: #3d1d18;
+  --flat: #8996a0;
+  --chart-grid: #1f2c38;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-rail: var(--rail);
+  --color-rail-ink: var(--rail-ink);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-up: var(--up);
+  --color-up-soft: var(--up-soft);
+  --color-down: var(--down);
+  --color-down-soft: var(--down-soft);
+  --font-sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --font-figure: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+
+html,
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+}
+body {
+  min-height: 100dvh;
+}
+::selection {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@layer components {
+/* Figures: condensed, tabular, for every number on screen */
+.fig {
+  font-family: var(--font-figure);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.005em;
+}
+.up {
+  color: var(--up);
+}
+.down {
+  color: var(--down);
+}
+.flat {
+  color: var(--flat);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-figure);
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  line-height: 1.15;
+}
+
+/* Panels: plain surfaces separated by a hairline. Radius grows with size: controls 6, panels 10. */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.panel-head h2 {
+  font-size: 1.15rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 2.25rem;
+  padding: 0 0.85rem;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--surface-2);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--rail);
+  border-color: var(--rail);
+  color: #fff;
+}
+[data-theme="dark"] .btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.btn-primary:hover {
+  background: color-mix(in oklab, var(--rail) 85%, white);
+}
+[data-theme="dark"] .btn-primary:hover {
+  background: color-mix(in oklab, var(--accent) 85%, white);
+}
+.btn-buy {
+  background: var(--up);
+  border-color: var(--up);
+  color: #fff;
+}
+.btn-sell {
+  background: var(--down);
+  border-color: var(--down);
+  color: #fff;
+}
+.btn-buy:hover,
+.btn-sell:hover {
+  filter: brightness(1.08);
+}
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.btn-sm {
+  height: 1.9rem;
+  padding: 0 0.6rem;
+  font-size: 0.82rem;
+}
+.btn-icon {
+  width: 2.25rem;
+  padding: 0;
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  height: 2.3rem;
+  padding: 0 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+.textarea {
+  height: auto;
+  padding: 0.55rem 0.7rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 30%, transparent);
+}
+.label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 0.3rem;
+}
+.hint {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Segmented control */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  gap: 2px;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.seg button {
+  height: 1.85rem;
+  padding: 0 0.7rem;
+  border-radius: 5px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.seg button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+/* Data tables: no rounded cells, quiet zebra, sticky header */
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.tbl th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 0.78rem;
+  text-align: right;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  user-select: none;
+}
+.tbl th:first-child,
+.tbl td:first-child {
+  text-align: left;
+}
+.tbl td {
+  padding: 0.45rem 0.6rem;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.tbl td.l,
+.tbl th.l {
+  text-align: left;
+}
+.tbl tbody tr:hover {
+  background: var(--surface-2);
+}
+.tbl th button {
+  font-weight: 700;
+  display: inline-flex;
+  gap: 0.2rem;
+  align-items: center;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.35rem;
+  padding: 0 0.45rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.chip-up {
+  background: var(--up-soft);
+  color: var(--up);
+  border-color: transparent;
+}
+.chip-down {
+  background: var(--down-soft);
+  color: var(--down);
+  border-color: transparent;
+}
+.chip-accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+[data-theme="dark"] .chip-accent {
+  color: var(--accent);
+}
+
+/* Category badge: the DSE A/B/G/N/Z grades */
+.cat {
+  display: inline-grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 4px;
+  font-family: var(--font-figure);
+  font-weight: 700;
+  font-size: 0.8rem;
+  border: 1.5px solid currentColor;
+}
+.cat-A {
+  color: var(--up);
+}
+.cat-B {
+  color: #3d6fa8;
+}
+.cat-N {
+  color: #8a6bb8;
+}
+.cat-G {
+  color: #5f8a3b;
+}
+.cat-Z {
+  color: var(--down);
+}
+
+/* The price tape: the one loud element. Amber figures on the rail colour, like the DSE floor board. */
+.tape {
+  background: var(--rail);
+  color: var(--rail-ink);
+  overflow: hidden;
+  white-space: nowrap;
+  position: relative;
+  height: 2.15rem;
+  display: flex;
+  align-items: center;
+  border-bottom: 2px solid var(--accent);
+}
+.tape-track {
+  display: inline-flex;
+  gap: 1.8rem;
+  padding-left: 1rem;
+  animation: tape var(--tape-duration, 160s) linear infinite;
+  font-family: var(--font-figure);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+.tape:hover .tape-track {
+  animation-play-state: paused;
+}
+.tape a {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: baseline;
+}
+.tape .sym {
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.tape .px {
+  color: var(--accent);
+}
+.tape .u {
+  color: #5fd3a6;
+}
+.tape .d {
+  color: #ff8d7a;
+}
+@keyframes tape {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tape-track {
+    animation: none;
+  }
+  .tape {
+    overflow-x: auto;
+  }
+}
+
+/* Flash a cell when a live price changes */
+@keyframes flash-up {
+  from {
+    background: var(--up-soft);
+  }
+}
+@keyframes flash-down {
+  from {
+    background: var(--down-soft);
+  }
+}
+.flash-up {
+  animation: flash-up 1.4s ease-out;
+}
+.flash-down {
+  animation: flash-down 1.4s ease-out;
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  padding: 0 0.3rem;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.stat-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.stat-value {
+  font-family: var(--font-figure);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.prose-note p {
+  margin: 0.4rem 0;
+}
+
+}
