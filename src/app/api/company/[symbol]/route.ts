@@ -30,6 +30,6 @@ export const GET = route(async (_req, ctx) => {
     categoryInfo: c.category ? CATEGORY_INFO[c.category] ?? null : null,
     watching: !!watch,
     peers,
-    rules: { commissionPct: rules.commissionPct, tickSize: rules.tickSize, marketLot: rules.marketLot, allowBackdated: rules.allowBackdated, requireRationale: rules.requireRationale, minRationaleChars: rules.minRationaleChars, enforceHours: rules.enforceHours, sessionOpen: rules.sessionOpen, sessionClose: rules.sessionClose },
+    rules: { dividendTaxPct: rules.dividendTaxPct, minCommission: rules.minCommission, commissionPct: rules.commissionPct, tickSize: rules.tickSize, marketLot: rules.marketLot, allowBackdated: rules.allowBackdated, requireRationale: rules.requireRationale, minRationaleChars: rules.minRationaleChars, enforceHours: rules.enforceHours, sessionOpen: rules.sessionOpen, sessionClose: rules.sessionClose },
   };
 });

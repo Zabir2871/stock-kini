@@ -8,7 +8,23 @@ import { Icon } from "../Icon";
 import { n2, n0, pct, mn, tone } from "@/lib/shared/format";
 import { api, toast, useApi } from "@/lib/client";
 
-type SortKey = "symbol" | "ltp" | "changePct" | "change" | "high" | "low" | "ycp" | "volume" | "valueMn" | "trades" | "mcapMn" | "pe";
+type SortKey = "symbol" | "ltp" | "changePct" | "change" | "high" | "low" | "ycp" | "volume" | "valueMn" | "trades" | "mcapMn" | "pe" | "ifSold";
+
+interface Pos {
+  qty: number;
+  cost: number;
+  avgCost: number;
+  dividends: number;
+}
+
+/** Profit or loss if every share held that day had been sold at that day's price, after commission, dividends included. */
+export function ifSold(p: Pos | undefined, price: number | null | undefined, pctFee: number, minFee: number) {
+  if (!p || !price) return null;
+  const gross = p.qty * price;
+  const fee = Math.max(minFee, (gross * pctFee) / 100);
+  const pnl = gross - fee - p.cost + p.dividends;
+  return { pnl, pct: p.cost ? (pnl / p.cost) * 100 : 0, value: gross - fee, qty: p.qty };
+}
 
 export function Board({ rows, past }: { rows: BoardRow[]; past: string | null }) {
   const router = useRouter();
@@ -19,6 +35,10 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
   const [type, setType] = useState("equity");
   const [onlyTraded, setOnlyTraded] = useState(true);
   const [onlyWatch, setOnlyWatch] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const { data: posData } = useApi<{ positions: Record<string, Pos>; commissionPct: number; minCommission: number }>(`/api/positions${past ? `?date=${past}` : ""}`, { refreshInterval: past ? 0 : 60_000 });
+  const pos = posData?.positions || {};
+  const sold = (r: BoardRow) => ifSold(pos[r.symbol], r.ltp || r.close, posData?.commissionPct ?? 0.4, posData?.minCommission ?? 0);
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "valueMn", dir: -1 });
   const [limit, setLimit] = useState(120);
   const { data: wl, mutate: mutWl } = useApi<{ items: { symbol: string }[] }>("/api/watchlist");
@@ -70,16 +90,18 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
       if (type && (r.type || "equity") !== type) return false;
       if (onlyTraded && !(r.volume && r.volume > 0)) return false;
       if (onlyWatch && !watch.has(r.symbol)) return false;
+      if (onlyMine && !pos[r.symbol]) return false;
       return true;
     });
-    const get = (r: BoardRow) => (sort.k === "ltp" ? r.ltp || r.close : r[sort.k]);
+    const get = (r: BoardRow) => (sort.k === "ltp" ? r.ltp || r.close : sort.k === "ifSold" ? sold(r)?.pnl ?? null : r[sort.k]);
     out.sort((a, b) => {
       const x = get(a), y = get(b);
       if (sort.k === "symbol") return String(x).localeCompare(String(y)) * sort.dir;
       return ((Number(x ?? -Infinity) || 0) - (Number(y ?? -Infinity) || 0)) * sort.dir;
     });
     return out;
-  }, [rows, q, sector, cats, idx, type, onlyTraded, onlyWatch, watch, sort]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, q, sector, cats, idx, type, onlyTraded, onlyWatch, onlyMine, watch, sort, posData]);
 
   async function toggleWatch(sym: string) {
     try {
@@ -147,8 +169,28 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
         <label className="flex items-center gap-1.5 text-sm">
           <input type="checkbox" checked={onlyWatch} onChange={(e) => setOnlyWatch(e.target.checked)} className="accent-[var(--accent)]" /> Watchlist
         </label>
+        <label className="flex items-center gap-1.5 text-sm">
+          <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} className="accent-[var(--accent)]" /> My holdings{Object.keys(pos).length ? ` (${Object.keys(pos).length})` : ""}
+        </label>
         <span className="fig ml-auto text-sm text-muted">{shown.length} of {rows.length}</span>
       </div>
+
+      {(() => {
+        const held = rows.map((r) => sold(r)).filter(Boolean) as NonNullable<ReturnType<typeof sold>>[];
+        if (!held.length) return null;
+        const pnl = held.reduce((a, x) => a + x.pnl, 0);
+        const value = held.reduce((a, x) => a + x.value, 0);
+        return (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-surface-2 px-3 py-2 text-sm">
+            <Icon name="wallet" size={16} className="text-muted" />
+            <span>
+              If you sold all {held.length} holdings {past ? `at the close of ${past}` : "now"}: you would receive <b className="fig">৳{n0(value)}</b> after commission,
+              {" "}a total <b className={`fig ${tone(pnl)}`}>{pnl >= 0 ? "profit" : "loss"} of ৳{n0(Math.abs(pnl))}</b> including dividends received.
+            </span>
+            <button className="btn btn-sm ml-auto" onClick={() => setOnlyMine(!onlyMine)}>{onlyMine ? "Show all companies" : "Show only my holdings"}</button>
+          </div>
+        );
+      })()}
 
       {shown.length === 0 ? (
         <Empty icon="filter" title="Nothing matches these filters">Clear the search box or pick “Everything” to see all instruments.</Empty>
@@ -160,6 +202,13 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
                 <H k="symbol">Company</H>
                 <H k="ltp">{past ? "Close" : "LTP"}</H>
                 <H k="changePct">Change</H>
+                {Object.keys(pos).length > 0 && (
+                  <H k="ifSold" className="hidden sm:table-cell">
+                    <span title={past ? "Your profit or loss if you had sold everything you held that day at its closing price, after commission, dividends included" : "Your profit or loss if you sold everything you hold now at the last price, after commission, dividends included"}>
+                      If sold {past ? "that day" : "now"}
+                    </span>
+                  </H>
+                )}
                 <H k="high" className="hidden md:table-cell">High</H>
                 <H k="low" className="hidden md:table-cell">Low</H>
                 <H k="ycp" className="hidden lg:table-cell">YCP</H>
@@ -193,6 +242,14 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
                             <CategoryBadge c={r.category} />
                           </span>
                           <span className="block max-w-[14rem] truncate text-xs text-muted">{r.name || r.industry || " "}</span>
+                          {(() => {
+                            const x = sold(r);
+                            return x ? (
+                              <span className={`fig block text-xs font-semibold sm:hidden ${tone(x.pnl)}`}>
+                                You hold {n0(x.qty)} · if sold {x.pnl >= 0 ? "+" : "−"}৳{n0(Math.abs(x.pnl))} ({pct(x.pct, 1)})
+                              </span>
+                            ) : null;
+                          })()}
                         </span>
                       </a>
                     </td>
@@ -203,6 +260,20 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
                       <span className="block">{pct(r.changePct)}</span>
                       <span className="block text-xs opacity-80">{r.change != null ? `${r.change > 0 ? "+" : ""}${n2(r.change)}` : ""}</span>
                     </td>
+                    {Object.keys(pos).length > 0 && (
+                      <td className="fig hidden sm:table-cell">
+                        {(() => {
+                          const x = sold(r);
+                          if (!x) return <span className="text-faint">—</span>;
+                          return (
+                            <span className={tone(x.pnl)} title={`${n0(x.qty)} shares · you would receive ৳${n0(x.value)} after commission`}>
+                              <span className="block font-semibold">{x.pnl >= 0 ? "+" : "−"}৳{n0(Math.abs(x.pnl))}</span>
+                              <span className="block text-xs">{pct(x.pct, 1)} · {n0(x.qty)} sh</span>
+                            </span>
+                          );
+                        })()}
+                      </td>
+                    )}
                     <td className="fig hidden md:table-cell">{n2(r.high)}</td>
                     <td className="fig hidden md:table-cell">{n2(r.low)}</td>
                     <td className="fig hidden text-muted lg:table-cell">{n2(r.ycp)}</td>

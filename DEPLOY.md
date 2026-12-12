@@ -19,6 +19,17 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ---
 
+## Updating an existing installation (v1 → v2)
+
+1. Replace the changed files in your GitHub repository (see the list you were given, or upload the whole folder again).
+2. Vercel redeploys by itself after the push.
+3. Open the site once. The database updates itself: the new dividend table and columns are added, and the old setting that made reasoning mandatory is switched off (turn it back on in **Superuser → Trading rules** if your instructor wants it).
+4. In **Superuser → Market data**, press **Fill industries**, **Load P/E for all**, **Load company profiles** and **Scan announcements for dividends**.
+
+Nothing is lost: users, trades, reasoning, notes and forecasts stay as they were.
+
+---
+
 ## Part A: Vercel (free Hobby plan)
 
 You need a free GitHub account and a free Vercel account (sign in to Vercel with GitHub).
@@ -74,15 +85,17 @@ Project → **Settings → Environment Variables**. Add:
 2. Go to **Superuser → Market data**:
    1. **Refresh live prices**: fills the market board with today's DSE prices.
    2. **Load price history**: pick the date range you need (for the assignment, at least from the start of the semester; one or two years makes the charts and forecasts much better) and press the button. It loads one month per request, so keep the tab open; a year takes a few minutes.
-   3. **Load company profiles**: names, industries, categories, EPS, NAV, P/E and websites (websites are used to fetch each company's logo). Needed for the sector and industry indices. About 400 companies, a few minutes.
-   4. **Update index members**: marks which shares are in DSEX, DS30 and DSES.
+   3. **Fill industries** and **Load P/E for all**: each reads one DSE page, so they are quick and work even if company pages are blocked.
+   4. **Load company profiles**: names, categories, capital, NAV and websites (websites are used to fetch each company's logo). It tries each company's page on dse.com.bd, then DSE's older site. Companies that fail move to the back of the queue and are retried two hours later, and the log shows DSE's exact error for each. Use **Test one company** to check a single code. **Pause**, **Resume** and **Stop** work on every long job.
+   5. **Update index members**: marks which shares are in DSEX, DS30 and DSES.
+   6. **Scan announcements for dividends**: reads DSE announcements for record dates and cash or stock dividends. These are credited automatically to everyone who held settled shares on the record date.
 3. Check **Trading rules** and change anything your instructor specifies (commission, starting balance, per-day limits, whether back-dated trades are allowed).
 4. Share the URL with classmates. They create their own accounts on the sign-up page.
 
 ### What runs automatically
 
 * **While someone has Stock Kini open** during DSE hours, the server fetches fresh prices at most every 30 seconds and fills open limit orders.
-* **Every trading day at about 15:30 Dhaka time** a Vercel Cron job (`vercel.json`) stores the closing prices and index values, fills any missing days, refreshes a few company profiles and expires unfilled orders. On the Hobby plan Vercel runs cron jobs **once per day**, and it may start any time **within the scheduled hour**, which is fine here.
+* **Every trading day at about 15:30 Dhaka time** a Vercel Cron job (`vercel.json`) stores the closing prices and index values, fills any missing days, refreshes a few company profiles, records newly announced dividends and expires unfilled orders. On the Hobby plan Vercel runs cron jobs **once per day**, and it may start any time **within the scheduled hour**, which is fine here.
 * Closing prices are also stored the first time anyone opens the app after the bell, so a missed cron run does not lose a day.
 
 ### Free-tier limits to know
@@ -98,6 +111,7 @@ Project → **Settings → Environment Variables**. Add:
 | “The database is not reachable” | `DATABASE_URL` is missing or wrong. Check Settings → Environment Variables, then redeploy. |
 | “AUTH_SECRET must be set” | Add `AUTH_SECRET` (16+ characters) and redeploy. |
 | Market board says the last attempt to reach DSE failed | DSE's site may be down or changed. Look at Superuser → Market data → **DSE connection** for the exact error. Stock Kini tries DSE's current site (dse.com.bd) and then the legacy site (old.dsebd.org). You can set `DSE_BASE_URL` / `DSE_LEGACY_URL` if DSE moves again, or import prices from CSV in the same screen. |
+| “Loading company profiles … returned nothing” | Fixed in v2. If profiles still fail, open the **Last profile errors** list under DSE connection. Industries, P/E and dividends do not depend on the profile pages. |
 | Logos show as coloured initials | That company has no website on its DSE profile yet, or its site has no icon. Upload the official logo in Superuser → **Companies & logos**. |
 | Cron job not running | Vercel → project → **Settings → Cron Jobs** should list `/api/cron/daily`. You can run the same work any time with **Run the daily close job now**. |
 

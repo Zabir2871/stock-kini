@@ -17,6 +17,18 @@ export interface LedgerEntry {
   context?: any;
   note?: string | null;
   order_id?: number | null;
+  auto?: boolean; // created by the replay from a record-date dividend, not stored in the ledger table
+}
+
+/** A dividend or bonus issue, keyed by its record date. */
+export interface CorpAction {
+  id: number;
+  symbol: string;
+  record_date: string;
+  cash_per_share: number;
+  stock_pct: number;
+  note?: string | null;
+  source?: string;
 }
 
 export interface Position {
@@ -51,6 +63,7 @@ export interface ReplayResult {
   dividends: number;
   positions: Map<string, Position>;
   closed: ClosedTrade[];
+  autoEntries: LedgerEntry[]; // dividends and bonus shares credited from record dates
 }
 
 export interface ReplayOptions {
@@ -58,6 +71,9 @@ export interface ReplayOptions {
   settlementOf: (symbol: string) => number;
   checkSettlement: boolean;
   today?: string;
+  actions?: CorpAction[]; // credited automatically when shares were held (and settled) on the record date
+  dividendTaxPct?: number;
+  upTo?: string; // ignore entries and actions after this date (position as of a day)
 }
 
 export function sortLedger(entries: LedgerEntry[]) {
@@ -114,6 +130,7 @@ export function replay(entries: LedgerEntry[], opts: ReplayOptions): ReplayResul
     dividends: 0,
     positions: new Map(),
     closed: [],
+    autoEntries: [],
   };
   const pos = (s: string) => {
     let p = res.positions.get(s);
@@ -125,9 +142,69 @@ export function replay(entries: LedgerEntry[], opts: ReplayOptions): ReplayResul
   };
   const fmt = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
-  for (const e of sortLedger(entries)) {
+  const upTo = opts.upTo;
+  const sorted = sortLedger(upTo ? entries.filter((e) => e.trade_date <= upTo) : entries);
+  // A manual dividend or bonus entry for the same company and date replaces the automatic one.
+  const manual = new Set(sorted.filter((e) => e.kind === "dividend" || e.kind === "bonus").map((e) => `${e.symbol}|${e.trade_date}|${e.kind}`));
+  const actions = [...(opts.actions || [])].filter((a) => !upTo || a.record_date <= upTo).sort((a, b) => (a.record_date < b.record_date ? -1 : a.record_date > b.record_date ? 1 : a.id - b.id));
+  const queue: LedgerEntry[] = [];
+  let ai = 0;
+  const applyActionsBefore = (date: string | null) => {
+    // Record-date actions run before that day's trades: DSE does not trade a share on its record date,
+    // and shares bought on or after it carry no entitlement.
+    while (ai < actions.length && (date === null || actions[ai].record_date <= date)) {
+      const a = actions[ai++];
+      const p = res.positions.get(a.symbol);
+      if (!p || p.qty <= 0) continue;
+      const t = opts.settlementOf(a.symbol);
+      const entitled = p.lots.reduce((n, l) => n + (tradingDaysBetween(opts.calendar, l.date, a.record_date) >= t ? l.qty : 0), 0);
+      if (entitled <= 0) continue;
+      if (a.cash_per_share > 0 && !manual.has(`${a.symbol}|${a.record_date}|dividend`)) {
+        const gross = Math.round(entitled * a.cash_per_share * 100) / 100;
+        const tax = Math.round(((gross * (opts.dividendTaxPct || 0)) / 100) * 100) / 100;
+        const e: LedgerEntry = {
+          id: -(a.id * 10 + 1),
+          kind: "dividend",
+          symbol: a.symbol,
+          quantity: entitled,
+          price: a.cash_per_share,
+          gross,
+          fees: tax,
+          cash: Math.round((gross - tax) * 100) / 100,
+          trade_date: a.record_date,
+          note: `Cash dividend ৳${a.cash_per_share}/share on ${entitled} shares held on the record date${tax ? ` (tax ${opts.dividendTaxPct}% withheld)` : ""}${a.note ? `. ${a.note}` : ""}`,
+          auto: true,
+        };
+        queue.push(e);
+        res.autoEntries.push(e);
+      }
+      if (a.stock_pct > 0 && !manual.has(`${a.symbol}|${a.record_date}|bonus`)) {
+        const shares = Math.floor((entitled * a.stock_pct) / 100);
+        if (shares > 0) {
+          const e: LedgerEntry = {
+            id: -(a.id * 10 + 2),
+            kind: "bonus",
+            symbol: a.symbol,
+            quantity: shares,
+            price: 0,
+            gross: 0,
+            fees: 0,
+            cash: 0,
+            trade_date: a.record_date,
+            note: `${a.stock_pct}% stock dividend on ${entitled} shares held on the record date`,
+            auto: true,
+          };
+          queue.push(e);
+          res.autoEntries.push(e);
+        }
+      }
+      while (queue.length) handle(queue.shift()!);
+    }
+  };
+
+  const handle = (e: LedgerEntry) => {
     res.cash = Math.round((res.cash + e.cash) * 100) / 100;
-    res.feesPaid += e.fees || 0;
+    if (e.kind !== "dividend") res.feesPaid += e.fees || 0;
     if (e.kind === "deposit" || e.kind === "withdraw") res.contributions += e.cash;
     if (e.kind === "buy" && e.symbol && e.quantity) {
       const p = pos(e.symbol);
@@ -194,7 +271,14 @@ export function replay(entries: LedgerEntry[], opts: ReplayOptions): ReplayResul
     if (res.cash < -0.01) {
       res.errors.push(`${e.trade_date}: cash would fall to ৳${fmt(res.cash)} after this ${e.kind}.`);
     }
+  };
+
+  for (const e of sorted) {
+    // actions dated strictly before this entry, or on the same date (they run first)
+    applyActionsBefore(e.trade_date);
+    handle(e);
   }
+  applyActionsBefore(upTo || opts.today || null);
   res.ok = res.errors.length === 0;
   return res;
 }

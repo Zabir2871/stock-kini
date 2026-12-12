@@ -22,17 +22,23 @@ export function Seg<T extends string>({ value, onChange, options, label }: { val
 
 export function Modal({ open, onClose, title, children, wide = false }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  // Keep the latest onClose without re-running the open effect: callers pass a new function on every render,
+  // and re-running the effect used to move focus away from the field being typed in.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && closeRef.current();
     window.addEventListener("keydown", k);
-    setTimeout(() => ref.current?.querySelector<HTMLElement>("input,textarea,select,button")?.focus(), 30);
+    const t = setTimeout(() => body.current?.querySelector<HTMLElement>("input:not([type=hidden]),textarea,select")?.focus(), 30);
     return () => {
+      clearTimeout(t);
       window.removeEventListener("keydown", k);
       prev?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -49,7 +55,7 @@ export function Modal({ open, onClose, title, children, wide = false }: { open: 
             <Icon name="close" />
           </button>
         </div>
-        <div className="p-4">{children}</div>
+        <div ref={body} className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </div>
   );
@@ -118,5 +124,20 @@ export function Spark({ values, w = 90, h = 26, up }: { values: number[]; w?: nu
     <svg width={w} height={h} aria-hidden="true">
       <polyline points={pts} fill="none" stroke={c} strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/** On/off switch with a visible label. */
+export function Switch({ checked, onChange, label, className = "", dark = false }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; className?: string; dark?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className={`flex items-center gap-2 text-left ${className}`}>
+      <span
+        className="relative inline-block h-[18px] w-8 shrink-0 rounded-full transition-colors"
+        style={{ background: checked ? "var(--accent)" : dark ? "rgba(255,255,255,.22)" : "var(--line-strong)" }}
+      >
+        <span className="absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white transition-all" style={{ left: checked ? 16 : 2 }} />
+      </span>
+      <span>{label}</span>
+    </button>
   );
 }

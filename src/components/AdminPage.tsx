@@ -49,6 +49,7 @@ function Users() {
   const [form, setForm] = useState({ username: "", displayName: "", password: "", startingBalance: "1000000" });
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [balDate, setBalDate] = useState(dhakaToday());
   const [newPw, setNewPw] = useState("");
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
@@ -111,9 +112,22 @@ function Users() {
       <Modal open={!!bal} onClose={() => setBal(null)} title={`Adjust balance of ${bal?.display_name}`}>
         <div className="flex flex-col gap-3">
           <p className="text-sm text-muted">Use a minus sign to take money out. The change and your note appear in the student's journal and report, marked “by superuser”.</p>
-          <input className="input fig" placeholder="Amount, e.g. 200000 or -50000" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          <input className="input" placeholder="Reason" value={note} onChange={(e) => setNote(e.target.value)} />
-          <button className="btn btn-primary" disabled={!Number(amount) || note.length < 3} onClick={() => act(() => api(`/api/balance?as=${bal.id}`, { body: { amount: Number(amount), date: dhakaToday(), note } }), "Balance adjusted.").then(() => { setBal(null); setAmount(""); setNote(""); })}>Apply</button>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="ab-amt">Amount (৳)</label>
+              <input id="ab-amt" className="input fig" inputMode="decimal" placeholder="200000 or -50000" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.\-]/g, ""))} />
+            </div>
+            <div>
+              <label className="label" htmlFor="ab-date">Date</label>
+              <input id="ab-date" type="date" className="input" value={balDate} max={dhakaToday()} onChange={(e) => setBalDate(e.target.value)} />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="ab-note">Reason</label>
+            <input id="ab-note" className="input" placeholder="e.g. Phase two money from the instructor" value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+          <p className="hint">A back-dated change counts from that day, so returns before and after it are measured correctly.</p>
+          <button className="btn btn-primary" disabled={!Number(amount) || note.length < 3 || !balDate} onClick={() => act(() => api(`/api/balance?as=${bal.id}`, { body: { amount: Number(amount), date: balDate, note } }), "Balance adjusted.").then(() => { setBal(null); setAmount(""); setNote(""); setBalDate(dhakaToday()); })}>Apply</button>
         </div>
       </Modal>
 
@@ -230,7 +244,9 @@ function RulesEditor() {
             <div><label className="label">Default starting balance (৳)</label><input className="input fig" value={r.defaultStartingBalance} onChange={(e) => set("defaultStartingBalance", Number(e.target.value))} /></div>
             <div><label className="label">Minimum reasoning length</label><input className="input fig" value={r.minRationaleChars} onChange={(e) => set("minRationaleChars", Number(e.target.value))} /></div>
           </div>
-          <Toggle k="requireRationale" label="Require reasoning with every order" />
+          <Toggle k="requireRationale" label="Require reasoning with every order" hint="Off by default: reasoning is optional, but still saved when written." />
+          <Toggle k="autoDividends" label="Credit dividends and bonus shares automatically by record date" hint="Only shares held and settled on the record date qualify; shares sold before it get nothing." />
+          <div><label className="label">Tax withheld on cash dividends (%)</label><input className="input fig" value={r.dividendTaxPct} onChange={(e) => set("dividendTaxPct", Number(e.target.value))} /></div>
           <Toggle k="liquidityCheck" label="Quantity cannot exceed shares actually traded that session" />
           <Toggle k="blockZCategory" label="Block buying Z category shares" />
         </div>
@@ -263,18 +279,42 @@ function DataTab() {
   const { mutate: mutLive } = useLive();
   const [from, setFrom] = useState(new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10));
   const [to, setTo] = useState(dhakaToday());
-  const [job, setJob] = useState<{ label: string; done: number; total: number; log: string[] } | null>(null);
+  const [job, setJob] = useState<{ label: string; done: number; total: number; log: string[]; running: boolean } | null>(null);
+  const [paused, setPaused] = useState(false);
   const [csv, setCsv] = useState("");
-  const stop = useMemo(() => ({ v: false }), []);
+  const [testSym, setTestSym] = useState("GP");
+  const [testOut, setTestOut] = useState<string | null>(null);
+  const ctl = useMemo(() => ({ stop: false, paused: false }), []);
+  const running = !!job?.running;
+
+  const waitIfPaused = async () => {
+    while (ctl.paused && !ctl.stop) await new Promise((r) => setTimeout(r, 300));
+  };
+  const begin = (label: string, total: number) => {
+    ctl.stop = false;
+    ctl.paused = false;
+    setPaused(false);
+    const j = { label, done: 0, total, log: [] as string[], running: true };
+    setJob(j);
+    return j;
+  };
+  const finish = (label: string) => {
+    setJob((j) => (j ? { ...j, running: false } : j));
+    setPaused(false);
+    mutate();
+    mutLive();
+    globalMutate((k) => typeof k === "string" && k.startsWith("/api/market"));
+    toast(ctl.stop ? `${label}: stopped.` : `${label}: finished.`);
+  };
 
   async function one(label: string, body: any) {
-    setJob({ label, done: 0, total: 1, log: [] });
+    begin(label, 1);
     try {
       const r = await api("/api/admin/sync", { body });
-      setJob({ label, done: 1, total: 1, log: [JSON.stringify(r).slice(0, 400)] });
+      setJob({ label, done: 1, total: 1, log: [JSON.stringify(r).slice(0, 600)], running: false });
       toast(`${label}: done.`);
     } catch (e) {
-      setJob({ label, done: 1, total: 1, log: [(e as Error).message] });
+      setJob({ label, done: 1, total: 1, log: [(e as Error).message], running: false });
       toast((e as Error).message, "error");
     }
     mutate();
@@ -284,10 +324,12 @@ function DataTab() {
 
   async function history() {
     const chunks = monthChunks(from, to);
-    stop.v = false;
+    const label = "Loading price history";
+    begin(label, chunks.length);
     const log: string[] = [];
-    setJob({ label: "Loading price history", done: 0, total: chunks.length, log });
-    for (let i = 0; i < chunks.length && !stop.v; i++) {
+    for (let i = 0; i < chunks.length; i++) {
+      await waitIfPaused();
+      if (ctl.stop) break;
       const [a, b] = chunks[i];
       try {
         const r = await api<{ prices: number; indexDays: number }>("/api/admin/sync", { body: { job: "range", from: a, to: b } });
@@ -295,36 +337,85 @@ function DataTab() {
       } catch (e) {
         log.unshift(`${a} to ${b}: failed, ${(e as Error).message}`);
       }
-      setJob({ label: "Loading price history", done: i + 1, total: chunks.length, log: [...log] });
+      setJob({ label, done: i + 1, total: chunks.length, log: [...log], running: true });
     }
-    mutate();
-    mutLive();
-    toast("History load finished.");
+    finish(label);
   }
 
   async function profiles() {
-    stop.v = false;
+    const label = "Loading company profiles";
+    const total = data?.profiles?.total || 1;
+    begin(label, total);
     const log: string[] = [];
-    let remaining = 1,
-      done = 0,
-      guard = 0;
-    setJob({ label: "Loading company profiles", done: 0, total: data?.profiles?.total || 1, log });
-    while (remaining > 0 && !stop.v && guard++ < 200) {
+    let done = data?.profiles?.done || 0;
+    let failed = 0;
+    for (let guard = 0; guard < 400; guard++) {
+      await waitIfPaused();
+      if (ctl.stop) break;
       try {
-        const r = await api<{ done: number; tried: number; remaining: number }>("/api/admin/sync", { body: { job: "companies", limit: 6 } });
+        const r = await api<{ done: number; tried: number; remaining: number; failedForNow: number; errors: { symbol: string; error: string }[] }>("/api/admin/sync", { body: { job: "companies", limit: 4 } });
+        if (r.tried === 0) {
+          log.unshift(r.failedForNow ? `${r.failedForNow} companies failed and will be retried in 2 hours (or press the button again later).` : "All profiles are loaded.");
+          setJob({ label, done, total, log: [...log], running: true });
+          break;
+        }
         done += r.done;
-        remaining = r.remaining;
-        if (r.tried === 0) break;
-        if (r.done === 0) log.unshift(`A batch of ${r.tried} returned nothing; DSE may be blocking. Stopping.`);
-        setJob({ label: "Loading company profiles", done, total: done + remaining, log: [...log] });
-        if (r.done === 0) break;
+        failed += r.errors.length;
+        for (const e of r.errors) log.unshift(`${e.symbol}: ${e.error}`);
+        if (r.done) log.unshift(`+${r.done} loaded`);
+        setJob({ label, done, total, log: log.slice(0, 200), running: true });
+      } catch (e) {
+        log.unshift((e as Error).message);
+        setJob({ label, done, total, log: [...log], running: true });
+        break;
+      }
+    }
+    if (failed && !done) log.unshift("No profile could be loaded. Check the first error above; try “Fill industries” and “Load P/E” which use other DSE pages.");
+    setJob((j) => (j ? { ...j, log: [...log] } : j));
+    finish(label);
+  }
+
+  async function dividends() {
+    const label = "Scanning announcements for dividends";
+    const total = data?.counts?.companies || 1;
+    begin(label, total);
+    const log: string[] = [];
+    let scanned = 0,
+      found = 0;
+    try {
+      const m = await api<{ found: number }>("/api/admin/sync", { body: { job: "marketNews" } });
+      found += m.found;
+      log.unshift(`Latest market announcements: ${m.found} dividends recorded`);
+    } catch (e) {
+      log.unshift(`Market announcements: ${(e as Error).message}`);
+    }
+    for (let guard = 0; guard < 200; guard++) {
+      await waitIfPaused();
+      if (ctl.stop) break;
+      try {
+        const r = await api<{ scanned: number; found: number; remaining: number }>("/api/admin/sync", { body: { job: "dividends", limit: 8 } });
+        scanned += r.scanned;
+        found += r.found;
+        if (r.found) log.unshift(`+${r.found} dividends found`);
+        setJob({ label, done: Math.min(total, scanned), total, log: [`${found} dividends with a record date so far`, ...log.filter((l) => !l.endsWith("so far"))], running: true });
+        if (!r.remaining || !r.scanned) break;
       } catch (e) {
         log.unshift((e as Error).message);
         break;
       }
     }
-    mutate();
-    toast("Company profiles updated.");
+    finish(label);
+  }
+
+  async function testCompany() {
+    setTestOut("Checking…");
+    try {
+      const r = await api<{ ok: boolean; error?: string }>("/api/admin/sync", { body: { job: "company", symbol: testSym.trim().toUpperCase() } });
+      setTestOut(r.ok ? `${testSym.toUpperCase()}: profile loaded.` : `${testSym.toUpperCase()}: ${r.error}`);
+      mutate();
+    } catch (e) {
+      setTestOut((e as Error).message);
+    }
   }
 
   async function importCsv(text: string) {
@@ -350,8 +441,8 @@ function DataTab() {
             ["Price rows", n0(c?.price_rows)],
             ["Sessions stored", c?.first_day ? `${fdate(c.first_day)} → ${fdate(c.last_day)}` : "none"],
             ["Index days", n0(c?.index_days)],
+            ["Dividends recorded", n0(c?.dividends)],
             ["Accounts", n0(c?.users)],
-            ["Open orders", n0(c?.open_orders)],
             ["Database size", c?.db_size || "—"],
           ].map(([k, v]) => (
             <div key={k}><div className="stat-label">{k}</div><div className="fig font-semibold">{v}</div></div>
@@ -364,35 +455,73 @@ function DataTab() {
         <div className="flex flex-col gap-4 p-4">
           <div>
             <p className="font-bold">1. Price history</p>
-            <p className="hint mb-2">Downloads DSE's day-end archive month by month. A year takes a few minutes; keep this tab open.</p>
+            <p className="hint mb-2">Downloads DSE's day-end archive month by month. A year takes a few minutes; keep this tab open. You can pause and carry on later.</p>
             <div className="flex flex-wrap items-end gap-2">
               <div><label className="label">From</label><input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
               <div><label className="label">To</label><input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-              <button className="btn btn-primary" disabled={!!job && job.done < job.total} onClick={history}><Icon name="download" size={16} />Load price history</button>
+              <button className="btn btn-primary" disabled={running} onClick={history}><Icon name="download" size={16} />Load price history</button>
             </div>
           </div>
           <div>
-            <p className="font-bold">2. Company profiles and index members</p>
-            <p className="hint mb-2">Names, industries, categories, EPS, NAV, P/E, websites (used for logos), and DSEX/DS30/DSES membership. Needed for sector indices.</p>
+            <p className="font-bold">2. Company data</p>
+            <p className="hint mb-2">Profiles (names, categories, capital, NAV, websites for logos) come from each company's DSE page, with DSE's old site as a fallback. Industries and P/E each load from a single DSE page, so they work even when profile pages are blocked.</p>
             <div className="flex flex-wrap gap-2">
-              <button className="btn" disabled={!!job && job.done < job.total} onClick={profiles}><Icon name="grid" size={16} />Load company profiles</button>
-              <button className="btn" onClick={() => one("Index members", { job: "members" })}>Update index members</button>
+              <button className="btn" disabled={running} onClick={profiles}><Icon name="grid" size={16} />Load company profiles</button>
+              <button className="btn" disabled={running} onClick={() => one("Industries", { job: "industries" })}>Fill industries</button>
+              <button className="btn" disabled={running} onClick={() => one("P/E", { job: "pe" })}>Load P/E for all</button>
+              <button className="btn" disabled={running} onClick={() => one("Index members", { job: "members" })}>Update index members</button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input className="input fig w-28" value={testSym} onChange={(e) => setTestSym(e.target.value)} aria-label="Trading code to test" />
+              <button className="btn btn-sm" disabled={running} onClick={testCompany}>Test one company</button>
+              {testOut && <span className="min-w-0 flex-1 break-words text-xs text-muted">{testOut}</span>}
             </div>
           </div>
           <div>
-            <p className="font-bold">3. Today</p>
+            <p className="font-bold">3. Dividends</p>
+            <p className="hint mb-2">Reads DSE announcements for record dates and cash or stock dividends. The daily job also does this a few companies at a time.</p>
+            <button className="btn" disabled={running} onClick={dividends}><Icon name="layers" size={16} />Scan announcements for dividends</button>
+          </div>
+          <div>
+            <p className="font-bold">4. Today</p>
             <div className="flex flex-wrap gap-2">
-              <button className="btn" onClick={() => one("Live prices", { job: "live" })}><Icon name="refresh" size={16} />Refresh live prices</button>
-              <button className="btn" onClick={() => one("Daily job", { job: "daily" })}>Run the daily close job now</button>
-              <button className="btn" onClick={() => one("Open orders", { job: "orders" })}>Check open orders</button>
+              <button className="btn" disabled={running} onClick={() => one("Live prices", { job: "live" })}><Icon name="refresh" size={16} />Refresh live prices</button>
+              <button className="btn" disabled={running} onClick={() => one("Daily job", { job: "daily" })}>Run the daily close job now</button>
+              <button className="btn" disabled={running} onClick={() => one("Open orders", { job: "orders" })}>Check open orders</button>
             </div>
           </div>
           {job && (
             <div className="rounded-lg bg-surface-2 p-3">
-              <div className="flex items-center justify-between text-sm"><b>{job.label}</b><span className="fig">{job.done}/{job.total}</span></div>
-              <div className="my-2 h-2 overflow-hidden rounded-full bg-line"><div className="h-full bg-accent transition-all" style={{ width: `${(job.done / Math.max(1, job.total)) * 100}%` }} /></div>
-              {job.done < job.total && <button className="btn btn-sm" onClick={() => (stop.v = true)}>Stop</button>}
-              <ul className="fig mt-2 max-h-40 overflow-auto text-xs text-muted">{job.log.map((l, i) => <li key={i}>{l}</li>)}</ul>
+              <div className="flex items-center justify-between gap-2 text-sm">
+                <b>{job.label}{paused ? " (paused)" : ""}</b>
+                <span className="fig">{n0(job.done)}/{n0(job.total)}</span>
+              </div>
+              <div className="my-2 h-2 overflow-hidden rounded-full bg-line"><div className={`h-full transition-all ${paused ? "bg-faint" : "bg-accent"}`} style={{ width: `${Math.min(100, (job.done / Math.max(1, job.total)) * 100)}%` }} /></div>
+              {job.running && (
+                <div className="flex gap-2">
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      ctl.paused = !ctl.paused;
+                      setPaused(ctl.paused);
+                    }}
+                  >
+                    <Icon name={paused ? "play" : "pause"} size={14} />
+                    {paused ? "Resume" : "Pause"}
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      ctl.stop = true;
+                      ctl.paused = false;
+                    }}
+                  >
+                    <Icon name="stop" size={14} />Stop
+                  </button>
+                  <span className="hint self-center">{paused ? "The current request finishes, then the job waits." : ""}</span>
+                </div>
+              )}
+              <ul className="fig mt-2 max-h-48 overflow-auto break-words text-xs text-muted">{job.log.map((l, i) => <li key={i}>{l}</li>)}</ul>
             </div>
           )}
         </div>
@@ -403,15 +532,21 @@ function DataTab() {
         <div className="p-4">
           {data?.sources && Object.keys(data.sources).length ? (
             <ul className="flex flex-col gap-2 text-sm">
-              {Object.entries<any>(data.sources).map(([k, s]) => (
+              {Object.entries<any>(data.sources).map(([k, s2]) => (
                 <li key={k} className="flex items-start gap-2">
-                  <Icon name={s.ok ? "check" : "warning"} size={16} className={`mt-0.5 shrink-0 ${s.ok ? "text-up" : "text-down"}`} />
-                  <span className="min-w-0 flex-1"><b>{k}</b> <span className="text-muted">{ago(s.at)}{s.via ? ` via ${s.via}` : ""}</span>{s.error && <span className="block break-words text-xs text-down">{s.error}</span>}</span>
+                  <Icon name={s2.ok ? "check" : "warning"} size={16} className={`mt-0.5 shrink-0 ${s2.ok ? "text-up" : "text-down"}`} />
+                  <span className="min-w-0 flex-1"><b>{k}</b> <span className="text-muted">{ago(s2.at)}{s2.via ? ` via ${s2.via}` : ""}</span>{s2.error && <span className="block break-words text-xs text-down">{s2.error}</span>}</span>
                 </li>
               ))}
             </ul>
           ) : (
             <p className="text-sm text-muted">No requests to DSE since this server instance started.</p>
+          )}
+          {data?.profileErrors?.length > 0 && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm font-bold">Last profile errors ({data.profileErrors.length})</summary>
+              <ul className="mt-1 max-h-40 overflow-auto text-xs text-muted">{data.profileErrors.map((e: any) => <li key={e.symbol}><b>{e.symbol}</b>: {e.details_error}</li>)}</ul>
+            </details>
           )}
           <p className="font-bold mt-5">Import prices from CSV</p>
           <p className="hint mb-2">If DSE's site is unreachable, paste or upload a CSV with a header row. Prices: <code>date,symbol,open,high,low,close,volume,ycp</code>. Indices: <code>date,dsex,dses,ds30</code>.</p>

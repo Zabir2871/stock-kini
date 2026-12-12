@@ -25,15 +25,48 @@ type Overlay = (typeof OVERLAYS)[number];
 
 export interface ChartSettings {
   kind: Kind;
-  range: Range;
+  range: string;
   lower: Lower;
   overlays: Overlay[];
 }
 
-export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: string; dsex: number }[]; markDate?: string | null; trades?: { date: string; side: "buy" | "sell"; price: number; qty: number }[]; onSettings?: (s: ChartSettings) => void }>(
-  function PriceChart({ bars, dsex, markDate, trades = [], onSettings }, ref) {
+/** First index whose date is on or after `d`. */
+export function indexFrom(bars: { d: string }[], d: string | null | undefined) {
+  if (!d) return 0;
+  const i = bars.findIndex((b) => b.d >= d);
+  return i < 0 ? bars.length - 1 : i;
+}
+/** Last index whose date is on or before `d`. */
+export function indexTo(bars: { d: string }[], d: string | null | undefined) {
+  if (!d) return bars.length - 1;
+  for (let i = bars.length - 1; i >= 0; i--) if (bars[i].d <= d) return i;
+  return -1;
+}
+
+export interface ChartPick {
+  date: string;
+  close: number;
+  x: number;
+  y: number;
+}
+
+export const PriceChart = forwardRef<
+  ChartHandle,
+  {
+    bars: Bar[];
+    dsex: { d: string; dsex: number }[];
+    from?: string | null;
+    to?: string | null;
+    markDate?: string | null;
+    marks?: { date: string; label: string; color?: string }[];
+    trades?: { date: string; side: "buy" | "sell"; price: number; qty: number }[];
+    onSettings?: (s: ChartSettings) => void;
+    onPick?: (p: ChartPick) => void;
+  }
+>(
+  function PriceChart({ bars: allBars, dsex, from, to, markDate, marks = [], trades = [], onSettings, onPick }, ref) {
     const [kind, setKind] = useState<Kind>("candle");
-    const [range, setRange] = useState<Range>("6M");
+    const range = `${from || "start"} to ${to || "latest"}`;
     const [lower, setLower] = useState<Lower>("volume");
     const [overlays, setOverlays] = useState<Overlay[]>(["SMA 20", "SMA 50"]);
 
@@ -42,6 +75,10 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
       onSettings?.(s);
     };
 
+    // History up to the chosen end date; indicators use all of it, the chart shows from the chosen start date.
+    const bars = useMemo(() => allBars.slice(0, indexTo(allBars, to) + 1), [allBars, to]);
+    const startIdx = Math.min(indexFrom(bars, from), Math.max(0, bars.length - 2));
+
     const option = useMemo(() => {
       if (!bars.length) return null;
       const up = cssVar("--up"), down = cssVar("--down"), accent = cssVar("--accent"), muted = cssVar("--muted");
@@ -49,8 +86,7 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
       const closes = bars.map((b) => b.c);
       const highs = bars.map((b) => b.h ?? b.c), lows = bars.map((b) => b.l ?? b.c), opens = bars.map((b, i) => b.o ?? (i ? bars[i - 1].c : b.c));
       const vols = bars.map((b) => b.v || 0);
-      const n = Math.min(bars.length, RANGES[range]);
-      const s = bars.length - n;
+      const s = startIdx;
       const cut = <T,>(a: T[]) => a.slice(s);
       const dates = cut(bars.map((b) => b.d));
       const series: any[] = [];
@@ -104,7 +140,7 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
       }
       const markLines: any[] = [];
       if (overlays.includes("Support/resistance")) {
-        const sr = supportResistance(highs, lows, Math.min(120, n));
+        const sr = supportResistance(highs, lows, Math.min(120, bars.length - s));
         sr.resistance.forEach((v) => markLines.push({ yAxis: v, lineStyle: { color: down, type: "dotted" }, label: { formatter: `R ${n2(v)}`, color: down } }));
         sr.support.forEach((v) => markLines.push({ yAxis: v, lineStyle: { color: up, type: "dotted" }, label: { formatter: `S ${n2(v)}`, color: up } }));
       }
@@ -112,6 +148,11 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
       if (markDate && dates.includes(markDate)) {
         series[0].markLine = { ...(series[0].markLine || { silent: true, symbol: "none", data: [] }) };
         series[0].markLine.data = [...(series[0].markLine.data || []), { xAxis: markDate, lineStyle: { color: accent, width: 2 }, label: { formatter: "Selected day", color: accent } }];
+      }
+      const extra = marks.filter((m) => dates.includes(m.date));
+      if (extra.length) {
+        series[0].markLine = { ...(series[0].markLine || { silent: true, symbol: "none", data: [] }) };
+        series[0].markLine.data = [...(series[0].markLine.data || []), ...extra.map((m) => ({ xAxis: m.date, lineStyle: { color: m.color || accent, width: 1.5, type: "dashed" }, label: { formatter: m.label, color: m.color || accent } }))];
       }
       // Your own trades on the chart
       const tr = trades.filter((t) => dates.includes(t.date));
@@ -182,7 +223,7 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
         dataZoom: [{ type: "inside", xAxisIndex: [0, 1], start: 0, end: 100 }],
         series: [...series, ...lowerSeries],
       };
-    }, [bars, dsex, kind, range, lower, overlays, markDate, trades]);
+    }, [bars, dsex, kind, startIdx, lower, overlays, markDate, trades, marks]);
 
     return (
       <div>
@@ -200,15 +241,6 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
               { v: "line", label: <><Icon name="line" size={15} />Line</> },
               { v: "area", label: <><Icon name="area" size={15} />Area</> },
             ]}
-          />
-          <Seg<Range>
-            label="Range"
-            value={range}
-            onChange={(v) => {
-              setRange(v);
-              update({ range: v });
-            }}
-            options={(Object.keys(RANGES) as Range[]).map((r) => ({ v: r, label: r }))}
           />
           <details className="relative">
             <summary className="btn btn-sm cursor-pointer list-none"><Icon name="layers" size={15} />Overlays ({overlays.length})</summary>
@@ -246,7 +278,23 @@ export const PriceChart = forwardRef<ChartHandle, { bars: Bar[]; dsex: { d: stri
             ]}
           />
         </div>
-        <div className="p-1">{option ? <Chart ref={ref} option={option} height={480} /> : null}</div>
+        <div className="p-1">
+          {option ? (
+            <Chart
+              ref={ref}
+              option={option}
+              height={480}
+              onAxisClick={
+                onPick
+                  ? (a) => {
+                      const b = bars[startIdx + a.index];
+                      if (b) onPick({ date: b.d, close: b.c, x: a.x, y: a.y });
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
+        </div>
       </div>
     );
   }

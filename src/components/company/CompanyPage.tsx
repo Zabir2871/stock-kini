@@ -7,7 +7,9 @@ import { useLive } from "@/lib/live";
 import { CompanyLogo } from "../CompanyLogo";
 import { Icon } from "../Icon";
 import { CategoryBadge, Seg, Skeleton, Empty, Stat } from "../ui";
-import { PriceChart, type Bar } from "./PriceChart";
+import { PriceChart, indexFrom, indexTo, type Bar } from "./PriceChart";
+import { ProfitCalculator } from "./ProfitCalculator";
+import { type TicketPreset } from "./TradeTicket";
 import { Analytics } from "./Analytics";
 import { ForecastPanel } from "./ForecastPanel";
 import { TradeTicket } from "./TradeTicket";
@@ -15,7 +17,23 @@ import { RecordTable, Shareholding, EpsChart } from "./Fundamentals";
 import type { ChartHandle } from "../Chart";
 import { n2, n0, pct, tone, mn, short, date as fdate, dateTime, tk } from "@/lib/shared/format";
 
-type Tab = "chart" | "analysis" | "forecast" | "fundamentals" | "news" | "mine";
+type Tab = "chart" | "analysis" | "forecast" | "calc" | "fundamentals" | "news" | "mine";
+
+const PRESETS: [string, number][] = [["1M", 1], ["3M", 3], ["6M", 6], ["1Y", 12], ["3Y", 36], ["All", 0]];
+const monthsBack = (d: string, m: number) => {
+  const x = new Date(d + "T00:00:00Z");
+  x.setUTCMonth(x.getUTCMonth() - m);
+  return x.toISOString().slice(0, 10);
+};
+
+interface Pick {
+  date: string;
+  price: number;
+  x: number;
+  y: number;
+  future: boolean;
+  source: "chart" | "forecast" | "calc";
+}
 
 export function CompanyPage({ symbol }: { symbol: string }) {
   const sp = useSearchParams();
@@ -27,11 +45,38 @@ export function CompanyPage({ symbol }: { symbol: string }) {
   const [ticket, setTicket] = useState<"buy" | "sell" | null>(null);
   const [ctx, setCtx] = useState<Record<string, unknown>>({});
   const chartRef = useRef<ChartHandle>(null);
+  const [win, setWin] = useState<{ from: string | null; to: string | null; preset: string }>({ from: null, to: null, preset: "6M" });
+  const [calc, setCalc] = useState<{ buy: string; sell: string } | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [preset, setPreset] = useState<TicketPreset | null>(null);
+  const { data: acts, mutate: mutActs } = useApi<{ items: any[] }>(`/api/corporate-actions?symbol=${encodeURIComponent(symbol)}`);
+  const { data: newsData } = useApi<{ items: { title: string; date: string }[] }>(`/api/company/${encodeURIComponent(symbol)}/news`);
+  const { data: me } = useApi<{ user: { role: string } | null }>("/api/auth/me");
+  // Reading the news also records any dividend it announces, so refresh the dividend list afterwards.
+  useEffect(() => {
+    if (newsData) mutActs();
+  }, [newsData, mutActs]);
+
+  /** Open the ticket for a day picked on a chart: a past day trades at its close, a future day becomes a limit order. */
+  function openTrade(side: "buy" | "sell", date: string, price: number, future: boolean) {
+    if (future) {
+      setPreset({ type: "limit", limit: price, note: `Limit order at the forecast price ৳${price.toFixed(2)} for ${date}. A DSE limit order is valid for the next session only, so it fills only if the price gets there that day.` });
+    } else {
+      setPreset({ type: "historical", date, note: `Recorded at the closing price of ${date} (৳${price.toFixed(2)}).` });
+    }
+    setTicket(side);
+  }
 
   const row = live?.board.find((r) => r.symbol === symbol);
   const quote = row ? { ltp: row.ltp, close: row.close, ycp: row.ycp, volume: row.volume, high: row.high, low: row.low, change: row.change, changePct: row.changePct, valueMn: row.valueMn, trades: row.trades, open: row.open } : data?.quote ? { ...data.quote, changePct: data.quote.change_pct, valueMn: data.quote.value_mn } : null;
   const bars = hist?.rows || [];
   const presetBar = presetDate ? bars.find((b) => b.d === presetDate) : null;
+  const lastDay = bars[bars.length - 1]?.d || null;
+  // Default window: six months up to the last stored session (or the chosen past day).
+  const from = win.from ?? (lastDay ? (win.preset === "All" ? bars[0]?.d ?? null : monthsBack(presetDate || lastDay, PRESETS.find((x) => x[0] === win.preset)?.[1] ?? 6)) : null);
+  const to = win.to ?? (presetDate || lastDay);
+  const calcDates = calc ?? { buy: presetDate || (from && bars[indexFrom(bars, from)]?.d) || bars[0]?.d || "", sell: to || "" };
+  const actions = (acts?.items || []).map((a: any) => ({ record_date: a.record_date, cash_per_share: a.cash_per_share, stock_pct: a.stock_pct }));
 
   const { data: led } = useApi<{ entries: any[] }>("/api/ledger");
   const myTrades = useMemo(() => (led?.entries || []).filter((e) => e.symbol === symbol), [led, symbol]);
@@ -40,8 +85,13 @@ export function CompanyPage({ symbol }: { symbol: string }) {
     const k = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "b") setTicket("buy");
-      else if (e.key === "s") setTicket("sell");
+      if (e.key === "b") {
+        setPreset(null);
+        setTicket("buy");
+      } else if (e.key === "s") {
+        setPreset(null);
+        setTicket("sell");
+      }
       else if (e.key === "f") setTab("forecast");
     };
     window.addEventListener("keydown", k);
@@ -97,8 +147,8 @@ export function CompanyPage({ symbol }: { symbol: string }) {
           <div className="hint">{presetBar ? `Close on ${fdate(presetDate)}: ৳${n2(presetBar.c)}` : live?.state.updatedAt ? `Updated ${dateTime(live.state.updatedAt)}` : ""}</div>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <button className="btn btn-buy flex-1 sm:flex-none" onClick={() => setTicket("buy")}><Icon name="buy" size={16} />Buy <span className="kbd ml-1 hidden border-white/40 bg-transparent text-white lg:inline-grid">B</span></button>
-          <button className="btn btn-sell flex-1 sm:flex-none" onClick={() => setTicket("sell")}><Icon name="sell" size={16} />Sell <span className="kbd ml-1 hidden border-white/40 bg-transparent text-white lg:inline-grid">S</span></button>
+          <button className="btn btn-buy flex-1 sm:flex-none" onClick={() => { setPreset(null); setTicket("buy"); }}><Icon name="buy" size={16} />Buy <span className="kbd ml-1 hidden border-white/40 bg-transparent text-white lg:inline-grid">B</span></button>
+          <button className="btn btn-sell flex-1 sm:flex-none" onClick={() => { setPreset(null); setTicket("sell"); }}><Icon name="sell" size={16} />Sell <span className="kbd ml-1 hidden border-white/40 bg-transparent text-white lg:inline-grid">S</span></button>
           <button className="btn" onClick={() => setTab("forecast")} title="Forecast"><Icon name="forecast" size={16} /><span className="hidden sm:inline">Forecast</span></button>
           <button className={`btn btn-icon ${data.watching ? "text-accent" : ""}`} onClick={toggleWatch} title={data.watching ? "Remove from watchlist" : "Add to watchlist"}><Icon name={data.watching ? "starFilled" : "star"} /></button>
         </div>
@@ -121,11 +171,33 @@ export function CompanyPage({ symbol }: { symbol: string }) {
           { v: "chart", label: <><Icon name="candle" size={15} />Chart</> },
           { v: "analysis", label: <><Icon name="compare" size={15} />Risk & returns</> },
           { v: "forecast", label: <><Icon name="forecast" size={15} />Forecast</> },
+          { v: "calc", label: <><Icon name="calc" size={15} />Profit calculator</> },
           { v: "fundamentals", label: <><Icon name="report" size={15} />Fundamentals</> },
           { v: "news", label: <><Icon name="note" size={15} />News</> },
           { v: "mine", label: <><Icon name="wallet" size={15} />My trades & notes</> },
         ]}
       />
+
+      {(tab === "chart" || tab === "analysis") && bars.length > 0 && (
+        <div className="panel flex flex-wrap items-end gap-2 px-3 py-2" role="group" aria-label="Dates shown">
+          <div className="seg" role="group" aria-label="Quick ranges">
+            {PRESETS.map(([k]) => (
+              <button key={k} aria-pressed={!win.from && !win.to && win.preset === k} onClick={() => setWin({ from: null, to: null, preset: k })}>{k}</button>
+            ))}
+          </div>
+          <label className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted">From</span>
+            <input type="date" className="input w-[9.5rem]" value={from || ""} min={bars[0]?.d} max={to || lastDay || undefined} onChange={(e) => setWin({ ...win, from: e.target.value || null, preset: "" })} />
+          </label>
+          <label className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted">To</span>
+            <input type="date" className="input w-[9.5rem]" value={to || ""} min={from || bars[0]?.d} max={lastDay || undefined} onChange={(e) => setWin({ ...win, to: e.target.value || null, preset: win.preset || "" })} />
+          </label>
+          <span className="hint ml-auto">
+            {bars.slice(indexFrom(bars, from), indexTo(bars, to) + 1).length} sessions · tap a day on the chart to trade at that price
+          </span>
+        </div>
+      )}
 
       {!hist ? (
         <Skeleton h={480} />
@@ -136,7 +208,11 @@ export function CompanyPage({ symbol }: { symbol: string }) {
               ref={chartRef}
               bars={bars}
               dsex={hist.dsex}
+              from={from}
+              to={to}
               markDate={presetDate}
+              marks={calc ? [{ date: calc.buy, label: "Buy", color: "#12805c" }, { date: calc.sell, label: "Sell", color: "#c2412d" }] : []}
+              onPick={(p) => setPick({ date: p.date, price: p.close, x: p.x, y: p.y, future: false, source: "chart" })}
               trades={myTrades.filter((t) => t.kind === "buy" || t.kind === "sell").map((t) => ({ date: t.trade_date, side: t.kind, price: t.price, qty: t.quantity }))}
               onSettings={(s) => setCtx((x) => ({ ...x, chart: `${s.kind}, ${s.range}, ${s.overlays.join(" + ") || "no overlays"}, lower pane ${s.lower}` }))}
             />
@@ -157,19 +233,44 @@ export function CompanyPage({ symbol }: { symbol: string }) {
           <div className="panel"><Empty icon="candle" title="No price history stored for this company">The superuser can load history from the data loader.</Empty></div>
         )
       ) : tab === "analysis" ? (
-        <Analytics bars={bars} dsex={hist.dsex} />
+        <Analytics bars={bars.slice(indexFrom(bars, from), indexTo(bars, to) + 1)} dsex={hist.dsex} />
       ) : tab === "forecast" ? (
         <ForecastPanel
           symbol={symbol}
           bars={bars}
           onUse={(f) => {
             setCtx((x) => ({ ...x, ...f }));
+            setPreset(null);
             setTicket("buy");
             toast("Forecast attached. It will be saved with your trade.", "info");
           }}
+          onPick={(p) => setPick({ ...p, source: "forecast" })}
+          actions={actions}
+          commissionPct={data.rules.commissionPct}
+          settlement={data.settlement}
+          dividendTaxPct={data.rules.dividendTaxPct}
         />
+      ) : tab === "calc" ? (
+        bars.length ? (
+          <ProfitCalculator
+            symbol={symbol}
+            bars={bars}
+            actions={actions}
+            commissionPct={data.rules.commissionPct}
+            minCommission={data.rules.minCommission}
+            settlement={data.settlement}
+            dividendTaxPct={data.rules.dividendTaxPct}
+            buyDate={calcDates.buy}
+            sellDate={calcDates.sell}
+            onDates={(b, s2) => setCalc({ buy: b, sell: s2 })}
+            onPick={(p) => setPick({ ...p, source: "calc" })}
+            onTrade={(side, date, price, future) => openTrade(side, date, price, future)}
+          />
+        ) : (
+          <div className="panel"><Empty icon="calc" title="No price history stored for this company" /></div>
+        )
       ) : tab === "fundamentals" ? (
-        <Fundamentals c={c} d={d} peers={data.peers} price={price} onRefresh={async () => { try { await api(`/api/company/${encodeURIComponent(symbol)}/refresh`, { method: "POST" }); toast("Profile refreshed from DSE."); mutate(); } catch (e) { toast((e as Error).message, "error"); } }} />
+        <Fundamentals c={c} d={d} peers={data.peers} price={price} actions={acts?.items || []} admin={me?.user?.role === "admin"} onActions={() => mutActs()} onRefresh={async () => { try { await api(`/api/company/${encodeURIComponent(symbol)}/refresh`, { method: "POST" }); toast("Profile refreshed from DSE."); mutate(); } catch (e) { toast((e as Error).message, "error"); } }} />
       ) : tab === "news" ? (
         <News symbol={symbol} announcements={d.recentAnnouncements} />
       ) : (
@@ -188,8 +289,43 @@ export function CompanyPage({ symbol }: { symbol: string }) {
         phase={phase}
         bars={bars}
         presetDate={presetDate}
+        preset={preset}
         extraContext={ctx}
+        facts={{
+          symbol,
+          dsex: hist?.dsex || [],
+          company: c,
+          peers: (data.peers || []).map((x: any) => ({ symbol: x.symbol, pe: x.pe })),
+          dividends: actions,
+          news: newsData?.items || [],
+        }}
       />
+
+      {pick && (
+        <PickMenu
+          pick={pick}
+          lastDay={lastDay}
+          liveDay={live?.state.tradeDate ?? null}
+          marketOpen={phase === "open" || phase === "post"}
+          onClose={() => setPick(null)}
+          onTrade={(side, kind) => {
+            const p = pick;
+            setPick(null);
+            if (kind === "historical") openTrade(side, p.date, p.price, false);
+            else if (kind === "market") {
+              setPreset({ type: "market", note: null });
+              setTicket(side);
+            } else openTrade(side, p.date, p.price, true);
+          }}
+          onCalc={(which) => {
+            const cur = calcDates;
+            const next = which === "buy" ? { buy: pick.date, sell: cur.sell < pick.date ? pick.date : cur.sell } : { buy: cur.buy > pick.date ? pick.date : cur.buy, sell: pick.date };
+            setCalc(next);
+            setPick(null);
+            setTab("calc");
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -208,7 +344,7 @@ function RangeBox({ label, lo, hi, at, accent }: { label: string; lo?: number | 
   );
 }
 
-function Fundamentals({ c, d, peers, price, onRefresh }: { c: any; d: any; peers: any[]; price: number | null; onRefresh: () => void }) {
+function Fundamentals({ c, d, peers, price, onRefresh, actions, admin, onActions }: { c: any; d: any; peers: any[]; price: number | null; onRefresh: () => void; actions: any[]; admin: boolean; onActions: () => void }) {
   const facts: [string, string][] = [
     ["Industry", c.industry || "—"],
     ["Broad sector", c.sector || "—"],
@@ -257,6 +393,7 @@ function Fundamentals({ c, d, peers, price, onRefresh }: { c: any; d: any; peers
         <div className="panel-head"><h2>Dividend history</h2></div>
         <RecordTable rows={d.dividendHistory} max={12} />
       </section>
+      <Dividends symbol={c.symbol} items={actions} admin={admin} onChange={onActions} faceValue={c.face_value} />
       <section className="panel lg:col-span-3">
         <div className="panel-head"><h2>Peers in {c.industry || "the same industry"}</h2></div>
         {peers?.length ? (
@@ -362,5 +499,143 @@ function Mine({ symbol, trades, price }: { symbol: string; trades: any[]; price:
         </ul>
       </section>
     </div>
+  );
+}
+
+/** Menu shown after tapping a day on a chart: trade at that day's price, or use the day in the calculator. */
+function PickMenu({
+  pick,
+  lastDay,
+  liveDay,
+  marketOpen,
+  onClose,
+  onTrade,
+  onCalc,
+}: {
+  pick: Pick;
+  lastDay: string | null;
+  liveDay: string | null;
+  marketOpen: boolean;
+  onClose: () => void;
+  onTrade: (side: "buy" | "sell", kind: "historical" | "market" | "limit") => void;
+  onCalc: (which: "buy" | "sell") => void;
+}) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const isToday = !!liveDay && pick.date >= liveDay && marketOpen;
+  const isPast = !pick.future && !!lastDay && pick.date <= lastDay && !isToday;
+  return (
+    <div className="fixed inset-0 z-40" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div
+        role="dialog"
+        aria-label={`Actions for ${pick.date}`}
+        className="panel fixed inset-x-2 bottom-20 mx-auto max-w-md p-3 lg:bottom-6"
+        style={{ boxShadow: "0 18px 50px rgba(10,20,30,.3)" }}
+      >
+        <div className="mb-2 flex items-start gap-2">
+          <div className="flex-1">
+            <div className="fig text-lg font-semibold">{fdate(pick.date)}</div>
+            <div className="hint">
+              {pick.future ? `Forecast price ৳${n2(pick.price)}` : isToday ? `Last price ৳${n2(pick.price)}` : `Closing price ৳${n2(pick.price)}`}
+            </div>
+          </div>
+          <button className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="Close"><Icon name="close" size={16} /></button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {isPast && (
+            <>
+              <button className="btn btn-buy" onClick={() => onTrade("buy", "historical")}>Buy at this close</button>
+              <button className="btn btn-sell" onClick={() => onTrade("sell", "historical")}>Sell at this close</button>
+            </>
+          )}
+          {isToday && (
+            <>
+              <button className="btn btn-buy" onClick={() => onTrade("buy", "market")}>Buy at market</button>
+              <button className="btn btn-sell" onClick={() => onTrade("sell", "market")}>Sell at market</button>
+            </>
+          )}
+          {(pick.future || isToday) && (
+            <>
+              <button className="btn" onClick={() => onTrade("buy", "limit")}>Limit buy at ৳{n2(pick.price)}</button>
+              <button className="btn" onClick={() => onTrade("sell", "limit")}>Limit sell at ৳{n2(pick.price)}</button>
+            </>
+          )}
+          {!pick.future && <button className="btn btn-sm" onClick={() => onCalc("buy")}><Icon name="calc" size={14} />Use as buy date</button>}
+          <button className={`btn btn-sm ${pick.future ? "col-span-2" : ""}`} onClick={() => onCalc("sell")}><Icon name="calc" size={14} />Use as sell date</button>
+        </div>
+        {pick.future && <p className="hint mt-2">A limit order waits for the next DSE session and fills only if the price reaches your limit that day.</p>}
+      </div>
+    </div>
+  );
+}
+
+/** Dividends and bonus issues by record date for one company, with a form to add one. */
+function Dividends({ symbol, items, admin, onChange, faceValue }: { symbol: string; items: any[]; admin: boolean; onChange: () => void; faceValue: number | null }) {
+  const [f, setF] = useState({ recordDate: "", cashPct: "", cash: "", stock: "", note: "", forEveryone: true });
+  async function add() {
+    try {
+      const cash = f.cash ? Number(f.cash) : f.cashPct ? (Number(f.cashPct) / 100) * (faceValue || 10) : 0;
+      await api("/api/corporate-actions", { body: { symbol, recordDate: f.recordDate, cashPerShare: cash, stockPct: Number(f.stock) || 0, note: f.note || undefined, forEveryone: admin ? f.forEveryone : false } });
+      toast("Dividend saved. Portfolios that held settled shares on the record date are credited automatically.");
+      setF({ ...f, recordDate: "", cashPct: "", cash: "", stock: "", note: "" });
+      onChange();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+  async function del(id: number) {
+    try {
+      await api(`/api/corporate-actions/${id}`, { method: "DELETE" });
+      onChange();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }
+  return (
+    <section className="panel lg:col-span-3">
+      <div className="panel-head flex-wrap">
+        <h2>Dividends by record date</h2>
+        <span className="hint">Credited to anyone holding settled shares on the record date; nothing if sold before it.</span>
+      </div>
+      {items.length ? (
+        <div className="scroll-thin overflow-x-auto">
+          <table className="tbl">
+            <thead><tr><th>Record date</th><th>Cash per share</th><th>Stock (bonus)</th><th className="l">Source</th><th className="l">Note</th><th /></tr></thead>
+            <tbody>
+              {items.map((a) => (
+                <tr key={a.id}>
+                  <td className="l fig">{fdate(a.record_date)}</td>
+                  <td className="fig">{a.cash_per_share ? `৳${n2(a.cash_per_share)}${faceValue ? ` (${((a.cash_per_share / faceValue) * 100).toFixed(0)}%)` : ""}` : "—"}</td>
+                  <td className="fig">{a.stock_pct ? `${a.stock_pct}%` : "—"}</td>
+                  <td className="l">{a.source === "dse-news" ? "DSE announcement" : a.user_id ? "Your entry" : "Superuser"}</td>
+                  <td className="l max-w-[24rem] truncate text-xs text-muted" title={a.note || ""}>{a.note || ""}</td>
+                  <td>{(admin || a.user_id) && <button className="btn btn-ghost btn-icon btn-sm" title="Remove" onClick={() => del(a.id)}><Icon name="trash" size={14} /></button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="p-4 text-sm text-muted">No dividends recorded yet. Stock Kini reads them from DSE announcements (open the News tab or ask the superuser to scan), or add one below.</p>
+      )}
+      <div className="grid gap-2 border-t border-line p-4 sm:grid-cols-6">
+        <div className="sm:col-span-2"><label className="label">Record date</label><input type="date" className="input" value={f.recordDate} onChange={(e) => setF({ ...f, recordDate: e.target.value })} /></div>
+        <div><label className="label">Cash % of face</label><input className="input fig" inputMode="decimal" placeholder="e.g. 35" value={f.cashPct} onChange={(e) => setF({ ...f, cashPct: e.target.value, cash: "" })} /></div>
+        <div><label className="label">or ৳ per share</label><input className="input fig" inputMode="decimal" value={f.cash} onChange={(e) => setF({ ...f, cash: e.target.value, cashPct: "" })} /></div>
+        <div><label className="label">Stock %</label><input className="input fig" inputMode="decimal" placeholder="e.g. 10" value={f.stock} onChange={(e) => setF({ ...f, stock: e.target.value })} /></div>
+        <div className="flex items-end"><button className="btn btn-primary w-full" disabled={!f.recordDate || (!f.cash && !f.cashPct && !f.stock)} onClick={add}>Add</button></div>
+        <div className="sm:col-span-6 flex flex-wrap items-center gap-3">
+          <input className="input flex-1" placeholder="Note (optional), e.g. Final dividend for FY2026" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+          {admin ? (
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--accent)]" checked={f.forEveryone} onChange={(e) => setF({ ...f, forEveryone: e.target.checked })} />Apply to every account</label>
+          ) : (
+            <span className="hint">Your entry applies to your account only.</span>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }

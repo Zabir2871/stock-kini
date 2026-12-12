@@ -33,6 +33,8 @@ export interface Rules {
   requireRationale: boolean;
   minRationaleChars: number;
   riskFreePct: number; // yearly, for Sharpe ratio (Bangladesh T-bill yield)
+  autoDividends: boolean; // credit dividends and bonus shares by record date automatically
+  dividendTaxPct: number; // tax withheld on cash dividends (AIT), % of the dividend
 }
 
 export const DEFAULT_RULES: Rules = {
@@ -66,9 +68,11 @@ export const DEFAULT_RULES: Rules = {
   maxPositionPct: null,
   blockZCategory: false,
   defaultStartingBalance: 1_000_000,
-  requireRationale: true,
+  requireRationale: false,
   minRationaleChars: 20,
   riskFreePct: 10,
+  autoDividends: true,
+  dividendTaxPct: 0,
 };
 
 export function mergeRules(stored: Partial<Rules> | null | undefined): Rules {

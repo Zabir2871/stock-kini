@@ -7,7 +7,7 @@ import { q } from "@/lib/db";
 export const PATCH = route(async (req, ctx) => {
   const { userId } = await targetUser(req);
   const id = Number((await ctx.params).id);
-  const b = z.object({ rationale: z.string().max(5000).optional(), tags: z.array(z.string().max(30)).max(10).optional(), note: z.string().max(2000).optional() }).parse(await body(req));
+  const b = z.object({ rationale: z.string().max(5000).optional(), tags: z.array(z.string().max(40)).max(30).optional(), note: z.string().max(2000).optional() }).parse(await body(req));
   const r = await q(
     `UPDATE ledger SET rationale = COALESCE($3, rationale), tags = COALESCE($4, tags), note = COALESCE($5, note),
        context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('editedAt', now())

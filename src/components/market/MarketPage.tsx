@@ -116,7 +116,7 @@ export function MarketPage() {
           </p>
         </div>
         <DateNav
-          day={day}
+          day={day ? past?.date || day : null}
           prev={day ? past?.prev : lastStored}
           next={day ? past?.next : null}
           first={live?.days?.first || null}

@@ -224,6 +224,22 @@ const P: Record<string, React.ReactNode> = {
       <path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" />
     </>
   ),
+  tape: (
+    <>
+      <rect x="2.5" y="7" width="19" height="10" rx="2" />
+      <path d="M6 12h2.5M11 12h2M15.5 12h2.5" />
+      <path d="M2.5 9.5h1.5M20 14.5h1.5" />
+    </>
+  ),
+  calc: (
+    <>
+      <rect x="5" y="3" width="14" height="18" rx="2.5" />
+      <path d="M8 7h8M8.5 11.5h.1M12 11.5h.1M15.5 11.5h.1M8.5 15h.1M12 15h.1M15.5 15v2.5M8.5 18h.1M12 18h.1" />
+    </>
+  ),
+  pause: <path d="M8.5 5.5v13M15.5 5.5v13" />,
+  play: <path d="M7.5 5l11 7-11 7z" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   user: (
     <>
       <circle cx="12" cy="8.5" r="3.5" />

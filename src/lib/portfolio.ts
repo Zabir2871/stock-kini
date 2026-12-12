@@ -41,7 +41,7 @@ export interface CurvePoint {
 export async function computePortfolio(userId: number) {
   const rules = await getRules();
   const entries = await loadLedger(userId);
-  const rep = await validateLedger(entries, rules);
+  const rep = await validateLedger(entries, rules, userId);
   const live = await liveState();
   const today = dhakaToday();
 
@@ -102,7 +102,7 @@ export async function computePortfolio(userId: number) {
   holdings.forEach((h) => (h.weight = equity ? (h.value / equity) * 100 : 0));
   holdings.sort((a, b) => b.value - a.value);
 
-  const curve = await equityCurve(entries, today, live.tradeDate ? { date: live.tradeDate, equity, cash: rep.cash, invested } : null);
+  const curve = await equityCurve([...entries, ...rep.autoEntries], today, live.tradeDate ? { date: live.tradeDate, equity, cash: rep.cash, invested } : null);
   const metrics = performance(curve, rules.riskFreePct);
   const unrealized = holdings.reduce((a, h) => a + h.unrealized, 0);
 
@@ -129,6 +129,7 @@ export async function computePortfolio(userId: number) {
     metrics,
     openOrders,
     ledgerErrors: rep.errors,
+    autoDividends: rep.autoEntries,
     entries: entries.length,
   };
 }
@@ -256,4 +257,18 @@ function performance(curve: CurvePoint[], rfPct: number) {
     drawdown: curve.map((p, i) => ({ date: p.date, dd: dd[i] })),
     dailyReturns: rets.map((r, i) => ({ date: curve[i + 1].date, r: r * 100 })),
   };
+}
+
+
+/** Holdings as they stood at the close of `date`, valued at that day's price: "what if I had sold that day". */
+export async function positionsAsOf(userId: number, date: string | null) {
+  const rules = await getRules();
+  const entries = await loadLedger(userId);
+  const rep = await validateLedger(entries, rules, userId, date || undefined);
+  const out: Record<string, { qty: number; cost: number; avgCost: number; dividends: number; realized: number }> = {};
+  for (const p of rep.positions.values()) {
+    if (p.qty <= 0) continue;
+    out[p.symbol] = { qty: p.qty, cost: p.cost, avgCost: p.cost / p.qty, dividends: p.dividends, realized: p.realized };
+  }
+  return { date, positions: out, commissionPct: rules.commissionPct, minCommission: rules.minCommission };
 }

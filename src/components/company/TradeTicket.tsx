@@ -1,13 +1,23 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Seg } from "../ui";
 import { Icon } from "../Icon";
 import { api, toast, useApi } from "@/lib/client";
 import { n2, n0, tk, date as fdate } from "@/lib/shared/format";
 import { mutate as globalMutate } from "swr";
+import { REASON_TAGS, buildReason, type ReasonFacts } from "@/lib/shared/reasons";
+import { roundTick } from "@/lib/shared/rules";
 import type { Bar } from "./PriceChart";
 
-const TAGS = ["Technical", "Fundamental", "News", "Forecast", "Momentum", "Value", "Dividend", "Diversify", "Cut loss", "Take profit"];
+export type OrderKind = "market" | "limit" | "historical";
+
+/** Prefill from a click on a chart: the order type, the day and a price. */
+export interface TicketPreset {
+  type?: OrderKind;
+  date?: string | null;
+  limit?: number | null;
+  note?: string | null;
+}
 
 export interface TicketProps {
   open: boolean;
@@ -21,32 +31,37 @@ export interface TicketProps {
   phase: string;
   bars: Bar[];
   presetDate?: string | null;
+  preset?: TicketPreset | null;
   extraContext?: Record<string, unknown>;
+  facts?: Omit<ReasonFacts, "side" | "price" | "date" | "holding" | "portfolio" | "bars" | "settlement" | "band"> | null;
 }
 
 export function TradeTicket(p: TicketProps) {
   const [side, setSide] = useState<"buy" | "sell">(p.side);
   const marketOpen = p.phase === "open" || p.phase === "post";
-  const [type, setType] = useState<"market" | "limit" | "historical">(p.presetDate ? "historical" : marketOpen ? "market" : "limit");
+  const [type, setType] = useState<OrderKind>(p.presetDate ? "historical" : marketOpen ? "market" : "limit");
   const [qty, setQty] = useState("");
   const [limit, setLimit] = useState("");
   const [day, setDay] = useState(p.presetDate || p.bars[p.bars.length - 1]?.d || "");
   const [why, setWhy] = useState("");
   const [tags, setTags] = useState<string[]>([]);
+  const inserted = useRef(new Map<string, string>()); // tag -> sentence it added to the text
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const { data: pf } = useApi<any>(p.open ? "/api/portfolio" : null);
+  const { data: past } = useApi<{ positions: Record<string, { qty: number; avgCost: number }> }>(p.open && type === "historical" && day ? `/api/positions?date=${day}` : null);
 
   useEffect(() => {
-    if (p.open) {
-      setSide(p.side);
-      setErr(null);
-      if (p.presetDate) {
-        setType("historical");
-        setDay(p.presetDate);
-      }
-    }
-  }, [p.open, p.side, p.presetDate]);
+    if (!p.open) return;
+    setSide(p.side);
+    setErr(null);
+    const pr = p.preset;
+    if (pr?.type) setType(pr.type);
+    else if (p.presetDate) setType("historical");
+    if (pr?.date || p.presetDate) setDay((pr?.date || p.presetDate)!);
+    if (pr?.limit) setLimit(String(roundTick(pr.limit, p.rules.tickSize)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.open, p.side, p.presetDate, p.preset]);
   useEffect(() => {
     if (!limit && p.quote) setLimit(String(p.quote.ltp || p.quote.close || ""));
   }, [p.quote, limit]);
@@ -61,7 +76,44 @@ export function TradeTicket(p: TicketProps) {
   const reservedCash = (pf?.openOrders || []).filter((o: any) => o.side === "buy").reduce((a: number, o: any) => a + o.quantity * (o.limit_price || 0) * (1 + p.rules.commissionPct / 100), 0);
   const cash = (pf?.cash ?? 0) - reservedCash;
   const maxBuy = price > 0 ? Math.floor(cash / (price * (1 + p.rules.commissionPct / 100))) : 0;
-  const maxSell = holding?.sellable ?? 0;
+  const heldThen = type === "historical" ? past?.positions?.[p.symbol]?.qty ?? 0 : null;
+  const maxSell = heldThen ?? holding?.sellable ?? 0;
+
+  const facts = (): ReasonFacts | null => {
+    if (!p.facts || !price) return null;
+    const h = type === "historical" ? past?.positions?.[p.symbol] : holding;
+    return {
+      ...p.facts,
+      side,
+      price,
+      date: type === "historical" ? day : new Date().toISOString().slice(0, 10),
+      bars: p.bars,
+      settlement: p.settlement,
+      band: p.band,
+      holding: h ? { qty: h.qty, avgCost: h.avgCost, value: h.qty * price } : null,
+      portfolio: pf ? { equity: pf.equity, cash: pf.cash, holdings: (pf.holdings || []).filter((x: any) => x.qty > 0).map((x: any) => ({ symbol: x.symbol, industry: x.industry, value: x.value })) } : null,
+      forecast: p.extraContext?.forecastModel ? { model: String(p.extraContext.forecastModel), horizon: Number(p.extraContext.forecastHorizon), end: Number(p.extraContext.forecastEnd), low: Number(p.extraContext.forecastLow), high: Number(p.extraContext.forecastHigh) } : p.facts.forecast ?? null,
+    };
+  };
+
+  function toggleTag(t: string) {
+    if (tags.includes(t)) {
+      setTags(tags.filter((x) => x !== t));
+      const sentence = inserted.current.get(t);
+      if (sentence) {
+        setWhy((w) => w.replace(`• ${sentence}`, "").replace(/\n{2,}/g, "\n").trim());
+        inserted.current.delete(t);
+      }
+      return;
+    }
+    setTags([...tags, t]);
+    const f = facts();
+    const sentence = f ? buildReason(t, f) : "";
+    if (sentence) {
+      inserted.current.set(t, sentence);
+      setWhy((w) => (w.trim() ? `${w.trim()}\n• ${sentence}` : `• ${sentence}`));
+    }
+  }
 
   const checks: { ok: boolean; text: string }[] = [];
   if (type !== "historical") {
@@ -73,7 +125,7 @@ export function TradeTicket(p: TicketProps) {
     if (bar) checks.push({ ok: !!bar.v && q <= (bar.v || 0), text: `${n0(bar.v)} shares traded that day` });
   }
   if (side === "buy") checks.push({ ok: total <= cash + 0.01, text: `Available cash ${tk(cash)}${reservedCash ? ` (after ${tk(reservedCash)} held for open orders)` : ""}` });
-  else checks.push({ ok: q <= maxSell, text: `${n0(maxSell)} settled shares you can sell (bought shares settle after T+${p.settlement})` });
+  else checks.push({ ok: q <= maxSell, text: type === "historical" ? `You held ${n0(maxSell)} shares on ${fdate(day)} (only settled shares can be sold: T+${p.settlement})` : `${n0(maxSell)} settled shares you can sell (bought shares settle after T+${p.settlement})` });
   if (p.rules.requireRationale) checks.push({ ok: why.trim().length >= p.rules.minRationaleChars, text: `Reasoning: at least ${p.rules.minRationaleChars} characters (${why.trim().length} so far)` });
 
   async function submit() {
@@ -90,7 +142,7 @@ export function TradeTicket(p: TicketProps) {
           date: type === "historical" ? day : null,
           rationale: why,
           tags,
-          context: p.extraContext,
+          context: { ...(p.extraContext || {}), ...(p.preset?.note ? { chartPick: p.preset.note } : {}) },
         },
       });
       toast(
@@ -98,10 +150,11 @@ export function TradeTicket(p: TicketProps) {
           ? `${side === "buy" ? "Bought" : "Sold"} ${n0(q)} ${p.symbol} at ৳${n2(r.fillPrice)}${type === "historical" ? ` (close of ${fdate(r.tradeDate)})` : ""}.`
           : `Limit order placed for ${fdate(r.tradeDate)}. It fills if the price reaches ৳${n2(Number(limit))}.`
       );
-      globalMutate((k) => typeof k === "string" && /\/api\/(portfolio|ledger|orders)/.test(k));
+      globalMutate((k) => typeof k === "string" && /\/api\/(portfolio|ledger|orders|positions)/.test(k));
       setQty("");
       setWhy("");
       setTags([]);
+      inserted.current.clear();
       p.onClose();
     } catch (e) {
       setErr((e as Error).message);
@@ -111,10 +164,17 @@ export function TradeTicket(p: TicketProps) {
   }
 
   const stepLimit = (d: number) => setLimit(String(Math.round((Number(limit || price) + d * p.rules.tickSize) * 100) / 100));
+  const groups = [...new Set(REASON_TAGS.map((t) => t.group))];
 
   return (
     <Modal open={p.open} onClose={p.onClose} title={`${side === "buy" ? "Buy" : "Sell"} ${p.symbol}`}>
       <div className="flex flex-col gap-4">
+        {p.preset?.note && (
+          <p className="flex items-start gap-2 rounded-md bg-accent-soft px-3 py-2 text-sm text-accent-ink">
+            <Icon name="info" size={16} className="mt-0.5 shrink-0" />
+            {p.preset.note}
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-surface-2 p-1">
           {(["buy", "sell"] as const).map((s) => (
             <button key={s} onClick={() => setSide(s)} className={`h-9 rounded-md font-bold ${side === s ? (s === "buy" ? "bg-up text-white" : "bg-down text-white") : "text-muted"}`} aria-pressed={side === s}>
@@ -126,7 +186,7 @@ export function TradeTicket(p: TicketProps) {
         <Seg
           label="Order type"
           value={type}
-          onChange={(v) => setType(v as typeof type)}
+          onChange={(v) => setType(v as OrderKind)}
           options={[
             { v: "market", label: "At market", title: "Fill now at the last traded price" },
             { v: "limit", label: "Limit", title: "Fill only at your price or better" },
@@ -180,23 +240,34 @@ export function TradeTicket(p: TicketProps) {
         </dl>
 
         <div>
-          <label className="label" htmlFor="why">Why are you making this trade?</label>
+          <label className="label flex justify-between" htmlFor="why">
+            <span>Why are you making this trade?</span>
+            <span className="font-normal">{p.rules.requireRationale ? "required by your instructor" : "optional"}</span>
+          </label>
           <textarea
             id="why"
-            rows={4}
+            rows={5}
             className="textarea"
             value={why}
             onChange={(e) => setWhy(e.target.value)}
-            placeholder={side === "buy" ? "e.g. Price bounced off the 50-day average with rising volume; P/E of 9 is below the industry; Holt forecast points 4% higher in 10 sessions." : "e.g. RSI above 75 and the price is at last month's resistance; taking profit after a 12% gain."}
+            placeholder="Write your own reasoning, or tap the tags below to add sentences built from the real numbers."
           />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {TAGS.map((t) => (
-              <button key={t} type="button" onClick={() => setTags(tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t])} className={`chip cursor-pointer ${tags.includes(t) ? "chip-accent" : ""}`} aria-pressed={tags.includes(t)}>
-                {t}
-              </button>
+          <div className="mt-2 flex flex-col gap-2">
+            {groups.map((g) => (
+              <div key={g} className="flex flex-wrap items-center gap-1.5">
+                <span className="w-24 shrink-0 text-xs font-bold text-muted">{g}</span>
+                {REASON_TAGS.filter((t) => t.group === g).map((t) => (
+                  <button key={t.tag} type="button" title={t.hint} onClick={() => toggleTag(t.tag)} className={`chip cursor-pointer ${tags.includes(t.tag) ? "chip-accent" : ""}`} aria-pressed={tags.includes(t.tag)}>
+                    {tags.includes(t.tag) ? <Icon name="check" size={12} /> : null}
+                    {t.tag}
+                  </button>
+                ))}
+              </div>
             ))}
           </div>
-          <p className="hint mt-2">Saved with the trade, together with the price, SMA 20/50, RSI, P/E and 52-week range at that moment{p.extraContext?.forecastModel ? " and your forecast" : ""}.</p>
+          <p className="hint mt-2">
+            Tapping a tag adds a sentence with today's figures{type === "historical" ? ` as of ${fdate(day)}` : ""}; tapping it again removes it. Edit the text freely. The price, SMA 20/50, RSI, P/E and 52-week range are saved with the trade either way{p.extraContext?.forecastModel ? ", with your forecast" : ""}.
+          </p>
         </div>
 
         <ul className="flex flex-col gap-1 text-sm">

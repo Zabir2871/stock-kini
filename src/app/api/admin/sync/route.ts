@@ -1,14 +1,23 @@
 import { z } from "zod";
 import { route, body } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
-import { refreshLive, syncRange, syncMembers, syncCompanies, dailyJob, syncCompany } from "@/lib/market";
+import { refreshLive, syncRange, syncMembers, syncCompanies, dailyJob, syncCompany, syncPE, syncIndustries, scanDividends, saveDividendNotices } from "@/lib/market";
+import { fetchNews } from "@/lib/dse/source";
 import { processOpenOrders } from "@/lib/trading";
 
 export const maxDuration = 60;
 
 export const POST = route(async (req) => {
   await requireAdmin();
-  const b = z.object({ job: z.enum(["live", "range", "members", "companies", "company", "daily", "orders"]), from: z.string().optional(), to: z.string().optional(), symbol: z.string().optional(), limit: z.number().optional() }).parse(await body(req));
+  const b = z
+    .object({
+      job: z.enum(["live", "range", "members", "companies", "company", "daily", "orders", "pe", "industries", "dividends", "marketNews"]),
+      from: z.string().optional(),
+      to: z.string().optional(),
+      symbol: z.string().optional(),
+      limit: z.number().optional(),
+    })
+    .parse(await body(req));
   switch (b.job) {
     case "live": {
       const r = await refreshLive(true);
@@ -20,9 +29,22 @@ export const POST = route(async (req) => {
     case "members":
       return syncMembers();
     case "companies":
-      return syncCompanies(b.limit ?? 6);
+      return syncCompanies(b.limit ?? 4);
     case "company":
-      return { ok: await syncCompany(b.symbol!.toUpperCase()) };
+      // Test a single company and report exactly what happened.
+      try {
+        return { ok: await syncCompany(b.symbol!.toUpperCase()) };
+      } catch (e) {
+        return { ok: false, error: (e as Error).message };
+      }
+    case "pe":
+      return syncPE();
+    case "industries":
+      return syncIndustries();
+    case "dividends":
+      return scanDividends(b.limit ?? 8);
+    case "marketNews":
+      return { found: await saveDividendNotices(await fetchNews()) };
     case "orders":
       return processOpenOrders();
     case "daily":

@@ -6,7 +6,7 @@ import { Icon, Mark } from "./Icon";
 import { api, setTheme, useTheme, viewAs, setViewAs, useApi } from "@/lib/client";
 import { useLive } from "@/lib/live";
 import { n2, pct, tone, ago } from "@/lib/shared/format";
-import { Modal } from "./ui";
+import { Modal, Switch } from "./ui";
 import { CompanyLogo } from "./CompanyLogo";
 
 interface User {
@@ -40,6 +40,22 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
   const [asId, setAsId] = useState<string | null>(null);
+  const [tapeOn, setTapeOnState] = useState(true);
+  useEffect(() => {
+    try {
+      setTapeOnState(localStorage.getItem("sk_tape") !== "off");
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const setTapeOn = (v: boolean) => {
+    setTapeOnState(v);
+    try {
+      localStorage.setItem("sk_tape", v ? "on" : "off");
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     const f = () => setAsId(viewAs());
@@ -64,6 +80,14 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
         e.preventDefault();
         setPalette(true);
       } else if (e.key === "?") setHelp(true);
+      else if (e.key === "t" && !g) setTapeOnState((v) => {
+        try {
+          localStorage.setItem("sk_tape", v ? "off" : "on");
+        } catch {
+          /* ignore */
+        }
+        return !v;
+      });
       else if (e.key === "g") {
         g = true;
         clearTimeout(gTimer);
@@ -133,6 +157,7 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
               <Icon name="logout" />
             </button>
           </div>
+          <Switch dark checked={tapeOn} onChange={setTapeOn} label={<span className="text-xs">Price ribbon</span>} />
           <button className="flex items-center gap-1.5 text-xs hover:text-white" onClick={() => setHelp(true)}>
             <Icon name="keyboard" size={15} /> Keyboard shortcuts
           </button>
@@ -151,12 +176,15 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
           <button className="btn btn-ghost btn-icon text-white" aria-label="Search" onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
+          <button className={`btn btn-ghost btn-icon ${tapeOn ? "text-accent" : "text-white/60"}`} aria-label={tapeOn ? "Hide price ribbon" : "Show price ribbon"} aria-pressed={tapeOn} onClick={() => setTapeOn(!tapeOn)}>
+            <Icon name="tape" />
+          </button>
           <button className="btn btn-ghost btn-icon text-white" aria-label="Theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
             <Icon name={theme === "dark" ? "sun" : "moon"} />
           </button>
         </header>
 
-        <Tape />
+        {tapeOn && <Tape />}
 
         {asId && user.role === "admin" && <ViewingAs id={asId} />}
 
@@ -193,6 +221,7 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
             [["s"], "Sell (on a company page)"],
             [["f"], "Open forecasts (on a company page)"],
             [["←", "→"], "Previous / next session (market board, past view)"],
+            [["t"], "Show or hide the price ribbon"],
             [["?"], "This list"],
           ].map(([keys, label]) => (
             <li key={label as string} className="flex items-center justify-between gap-4 border-b border-line pb-2">

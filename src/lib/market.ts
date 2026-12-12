@@ -7,6 +7,10 @@ import {
   fetchMarketHistory,
   fetchIndexMembers,
   fetchCompanyDetails,
+  fetchAllPE,
+  fetchIndustries,
+  fetchNews,
+  parseDividendNews,
   num,
   type DayRow,
   type MarketDay,
@@ -344,9 +348,14 @@ function domainOf(url: string | null): string | null {
   return m ? m[1].toLowerCase() : null;
 }
 
-export async function syncCompany(symbol: string) {
-  const d = await fetchCompanyDetails(symbol);
-  if (!d) return false;
+export async function syncCompany(symbol: string): Promise<boolean> {
+  let d: Record<string, any>;
+  try {
+    d = await fetchCompanyDetails(symbol);
+  } catch (e) {
+    await q("UPDATE companies SET details_attempted_at = now(), details_error = $2 WHERE symbol = $1", [symbol, (e as Error).message.slice(0, 500)]);
+    throw e;
+  }
   const industry = d.sector ?? d.industry ?? null;
   const face = num(d.faceValue);
   const paid = num(d.paidUpCapital);
@@ -362,16 +371,16 @@ export async function syncCompany(symbol: string) {
     [symbol]
   );
   await q(
-    `UPDATE companies SET name = COALESCE($2, name), industry = COALESCE($3, industry), sector = $4, category = COALESCE($5, category),
+    `UPDATE companies SET name = COALESCE($2, name), industry = COALESCE($3, industry), sector = COALESCE($4, sector), category = COALESCE($5, category),
        instrument_type = $6, face_value = $7, market_lot = $8, paid_up_capital = $9, authorized_capital = $10, total_shares = $11,
        eps = $12, nav = $13, pe = $14, dividend_yield = $15, year_end = $16, agm_date = $17, listing_year = $18,
-       website = COALESCE($19, website), logo_url = COALESCE($20, logo_url), details = $21, details_updated_at = now(), updated_at = now()
+       website = COALESCE($19, website), logo_url = COALESCE($20, logo_url), details = $21, details_updated_at = now(), details_attempted_at = now(), details_error = NULL, updated_at = now()
      WHERE symbol = $1`,
     [
       symbol,
       d.name ?? d.companyName ?? null,
       industry,
-      sectorOf(industry),
+      industry ? sectorOf(industry) : null,
       d.category ? String(d.category).trim().toUpperCase().slice(0, 1) : null,
       instrumentType(symbol, industry),
       face,
@@ -394,18 +403,105 @@ export async function syncCompany(symbol: string) {
   return true;
 }
 
-/** Fill in company profiles that are missing or older than 30 days, a few at a time. */
-export async function syncCompanies(limit = 6) {
+/**
+ * Fill in company profiles that are missing or older than 30 days, a few at a time. Companies that just failed
+ * go to the back of the queue (retried after 2 hours), so one blocked page cannot stall the whole job.
+ */
+export async function syncCompanies(limit = 4) {
+  const pending = `(details_updated_at IS NULL OR details_updated_at < now() - interval '30 days')`;
   const rows = await q<{ symbol: string }>(
-    `SELECT symbol FROM companies WHERE details_updated_at IS NULL OR details_updated_at < now() - interval '30 days'
-     ORDER BY details_updated_at NULLS FIRST, symbol LIMIT $1`,
+    `SELECT symbol FROM companies WHERE ${pending} AND (details_attempted_at IS NULL OR details_attempted_at < now() - interval '2 hours')
+     ORDER BY details_attempted_at NULLS FIRST, details_updated_at NULLS FIRST, symbol LIMIT $1`,
     [limit]
   );
-  const results = await Promise.all(rows.map((r) => syncCompany(r.symbol).catch(() => false)));
-  const left = await q1<{ n: number }>(
-    "SELECT count(*)::int AS n FROM companies WHERE details_updated_at IS NULL OR details_updated_at < now() - interval '30 days'"
+  const errors: { symbol: string; error: string }[] = [];
+  const results = await Promise.all(
+    rows.map((r) =>
+      syncCompany(r.symbol).catch((e) => {
+        errors.push({ symbol: r.symbol, error: (e as Error).message });
+        return false;
+      })
+    )
   );
-  return { done: results.filter(Boolean).length, tried: rows.length, remaining: Math.max(0, (left?.n ?? 0) - results.filter(Boolean).length) };
+  const left = await q1<{ n: number; retry: number }>(
+    `SELECT count(*) FILTER (WHERE details_attempted_at IS NULL OR details_attempted_at < now() - interval '2 hours')::int AS n,
+            count(*)::int AS retry FROM companies WHERE ${pending}`
+  );
+  const done = results.filter(Boolean).length;
+  return { done, tried: rows.length, remaining: left?.n ?? 0, failedForNow: Math.max(0, (left?.retry ?? 0) - (left?.n ?? 0)), errors };
+}
+
+/** P/E of every company from DSE's P/E page; also fills EPS (price / P/E) where the profile has none. */
+export async function syncPE() {
+  const m = await fetchAllPE();
+  const codes = [...m.keys()];
+  await ensureCompanies(codes);
+  await q(
+    `UPDATE companies c SET pe = x.pe,
+       eps = COALESCE(c.eps, CASE WHEN x.pe > 0 THEN (SELECT COALESCE(NULLIF(l.ltp,0), l.close) FROM live_quotes l WHERE l.symbol = c.symbol) / x.pe END),
+       updated_at = now()
+     FROM unnest($1::text[], $2::float8[]) AS x(symbol, pe) WHERE c.symbol = x.symbol`,
+    [codes, codes.map((k) => m.get(k))]
+  );
+  return { companies: codes.length };
+}
+
+/** Industry of every listed company from DSE's industry listing (fills gaps left by profiles). */
+export async function syncIndustries() {
+  const m = await fetchIndustries();
+  const codes = [...m.keys()];
+  await ensureCompanies(codes);
+  let n = 0;
+  for (const code of codes) {
+    const ind = m.get(code)!;
+    const r = await q(
+      `UPDATE companies SET industry = $2, sector = $3, instrument_type = $4, updated_at = now() WHERE symbol = $1 AND (industry IS NULL OR industry <> $2) RETURNING symbol`,
+      [code, ind, sectorOf(ind), instrumentType(code, ind)]
+    );
+    n += r.length;
+  }
+  return { companies: codes.length, updated: n, industries: new Set(m.values()).size };
+}
+
+/** Store dividends found in DSE announcements as record-date actions for everyone. */
+export async function saveDividendNotices(items: { code: string; title: string; body: string }[]) {
+  let saved = 0;
+  const faces = new Map<string, number>();
+  for (const it of items) {
+    const code = String(it.code || "").toUpperCase();
+    if (!code) continue;
+    if (!faces.has(code)) faces.set(code, (await q1<{ f: number }>("SELECT face_value AS f FROM companies WHERE symbol = $1", [code]))?.f || 10);
+    const d = parseDividendNews({ ...it, code }, faces.get(code));
+    if (!d) continue;
+    const r = await q(
+      `INSERT INTO corporate_actions (symbol, record_date, cash_per_share, stock_pct, source, note)
+       VALUES ($1,$2,$3,$4,'dse-news',$5)
+       ON CONFLICT (symbol, record_date, COALESCE(user_id, 0)) DO UPDATE SET cash_per_share = EXCLUDED.cash_per_share, stock_pct = EXCLUDED.stock_pct, note = EXCLUDED.note
+       WHERE corporate_actions.source = 'dse-news'
+       RETURNING id`,
+      [code, d.recordDate, d.cashPerShare, d.stockPct, d.text.slice(0, 300)]
+    );
+    saved += r.length;
+  }
+  return saved;
+}
+
+/** Read the announcements of a few companies at a time and record any dividends with a record date. */
+export async function scanDividends(limit = 8) {
+  const rows = await q<{ symbol: string }>(
+    `SELECT symbol FROM companies WHERE COALESCE(instrument_type,'equity') <> 'bond' ORDER BY news_scanned_at NULLS FIRST, symbol LIMIT $1`,
+    [limit]
+  );
+  let found = 0;
+  await Promise.all(
+    rows.map(async (r) => {
+      const items = await fetchNews(r.symbol);
+      found += await saveDividendNotices(items);
+      await q("UPDATE companies SET news_scanned_at = now() WHERE symbol = $1", [r.symbol]);
+    })
+  );
+  const left = await q1<{ n: number }>("SELECT count(*)::int AS n FROM companies WHERE news_scanned_at IS NULL OR news_scanned_at < now() - interval '12 hours'");
+  return { scanned: rows.length, found, remaining: left?.n ?? 0 };
 }
 
 /** Daily job: store the close, fill any gap in history, expire stale orders, tidy up. */
@@ -425,7 +521,12 @@ export async function dailyJob() {
     }
   }
   out.members = await syncMembers().catch((e) => (e as Error).message);
-  out.companies = await syncCompanies(8).catch((e) => (e as Error).message);
+  out.companies = await syncCompanies(6).catch((e) => (e as Error).message);
+  // New dividend announcements across the market, then a rotating batch of company news pages.
+  out.dividends = await fetchNews()
+    .then((items) => saveDividendNotices(items))
+    .catch((e) => (e as Error).message);
+  out.dividendScan = await scanDividends(10).catch((e) => (e as Error).message);
   await q("DELETE FROM intraday_ticks WHERE ts < now() - interval '7 days'");
   return out;
 }

@@ -54,8 +54,15 @@ export function axis(extra: Record<string, unknown> = {}) {
   return { ...b, ...extra };
 }
 
-export const Chart = forwardRef<ChartHandle, { option: any; height?: number | string; className?: string; onClick?: (p: any) => void }>(
-  function Chart({ option, height = 320, className, onClick }, ref) {
+export interface AxisPick {
+  index: number; // category index on the first x axis
+  x: number; // pixel position inside the chart
+  y: number;
+  value: number | null; // y-axis value at the click
+}
+
+export const Chart = forwardRef<ChartHandle, { option: any; height?: number | string; className?: string; onClick?: (p: any) => void; onAxisClick?: (p: AxisPick) => void }>(
+  function Chart({ option, height = 320, className, onClick, onAxisClick }, ref) {
     const el = useRef<HTMLDivElement>(null);
     const inst = useRef<echarts.ECharts | null>(null);
     const theme = useTheme();
@@ -101,6 +108,30 @@ export const Chart = forwardRef<ChartHandle, { option: any; height?: number | st
       };
     }, [onClick]);
 
-    return <div ref={el} className={className} style={{ height, width: "100%" }} />;
+    // Clicks anywhere in the first grid (not only on a data point) report the date index under the pointer.
+    const pickRef = useRef(onAxisClick);
+    pickRef.current = onAxisClick;
+    useEffect(() => {
+      const c = inst.current;
+      if (!c) return;
+      const zr = c.getZr();
+      const h = (e: any) => {
+        if (!pickRef.current) return;
+        const pt = [e.offsetX, e.offsetY];
+        const g = c.containPixel({ gridIndex: 0 }, pt) ? 0 : c.containPixel({ gridIndex: 1 }, pt) ? 1 : -1;
+        if (g < 0) return;
+        // Converting through the grid gives [x index, y value]; the y value is only meaningful in the price grid.
+        const v = c.convertFromPixel({ gridIndex: g }, pt) as unknown as number[] | null;
+        const index = Math.round(Number(v?.[0]));
+        if (!Number.isFinite(index)) return;
+        pickRef.current({ index, x: e.offsetX, y: e.offsetY, value: g === 0 && v ? Number(v[1]) : null });
+      };
+      zr.on("click", h);
+      return () => {
+        zr.off("click", h);
+      };
+    }, []);
+
+    return <div ref={el} className={className} style={{ height, width: "100%", cursor: onAxisClick ? "crosshair" : undefined }} />;
   }
 );

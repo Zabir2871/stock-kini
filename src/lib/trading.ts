@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { q, q1, tx, audit } from "./db";
 import { HttpError } from "./auth";
 import { getRules, tradingDays, liveState } from "./market";
-import { replay, type LedgerEntry, tradingDaysBetween } from "./shared/ledger";
+import { replay, type LedgerEntry, type CorpAction, tradingDaysBetween } from "./shared/ledger";
 import { priceBand, commission, settlementFor, sessionPhase, dhakaToday, roundTick, type Rules } from "./shared/rules";
 import { sma, rsi } from "./shared/indicators";
 
@@ -34,14 +34,29 @@ async function categories(symbols: string[]) {
   return new Map(rows.map((r) => [r.symbol, r.category || ""]));
 }
 
+/** Dividends and bonus issues that apply to a user: everyone's (DSE / superuser) plus the user's own entries. */
+export async function loadActions(userId: number | null): Promise<CorpAction[]> {
+  return q<CorpAction>(
+    `SELECT id, symbol, record_date::text AS record_date, cash_per_share, stock_pct, note, source FROM corporate_actions
+     WHERE user_id IS NULL ${userId ? "OR user_id = $1" : ""} ORDER BY record_date, id`,
+    userId ? [userId] : []
+  );
+}
+
 /** Validate a whole ledger (used after every change, inside the same transaction). */
-export async function validateLedger(entries: LedgerEntry[], rules: Rules) {
+export async function validateLedger(entries: LedgerEntry[], rules: Rules, userId: number | null = null, upTo?: string) {
   const cal = await tradingDays();
-  const cats = await categories([...new Set(entries.map((e) => e.symbol).filter(Boolean) as string[])]);
+  const actions = rules.autoDividends ? await loadActions(userId) : [];
+  const syms = new Set([...(entries.map((e) => e.symbol).filter(Boolean) as string[])]);
+  const cats = await categories([...syms]);
   return replay(entries, {
     calendar: cal,
     settlementOf: (s) => settlementFor(rules, cats.get(s)),
     checkSettlement: rules.enforceSettlement,
+    actions: actions.filter((a) => syms.has(a.symbol)),
+    dividendTaxPct: rules.dividendTaxPct,
+    today: dhakaToday(),
+    upTo,
   });
 }
 
@@ -78,7 +93,7 @@ function checkRationale(rules: Rules, input: OrderInput) {
 }
 
 async function equityNow(userId: number, entries: LedgerEntry[], rules: Rules) {
-  const r = await validateLedger(entries, rules);
+  const r = await validateLedger(entries, rules, userId);
   let value = r.cash;
   const syms = [...r.positions.values()].filter((p) => p.qty > 0).map((p) => p.symbol);
   if (syms.length) {
@@ -231,14 +246,14 @@ export async function placeOrder(userId: number, input: OrderInput, actorId = us
     const res = await reserved(userId, rules, c);
 
     if (input.side === "sell") {
-      const r = await validateLedger(entries, rules);
+      const r = await validateLedger(entries, rules, userId);
       const held = r.positions.get(symbol)?.qty || 0;
       const open = res.shares.get(symbol) || 0;
       if (qty > held - open) {
         throw new HttpError(400, held <= 0 ? `You do not own any ${symbol}. Short selling is not allowed on DSE.` : `You hold ${fmt(held)} ${symbol}${open ? ` (${fmt(open)} already in open sell orders)` : ""}, so you can sell at most ${fmt(Math.max(0, held - open))}.`);
       }
     } else {
-      const r = await validateLedger(entries, rules);
+      const r = await validateLedger(entries, rules, userId);
       const avail = r.cash - res.cash;
       if (gross + fees > avail + 0.005) {
         throw new HttpError(400, `This needs ৳${fmt(gross + fees)} (incl. ৳${fmt(fees)} commission) but you have ৳${fmt(Math.max(0, avail))} available${res.cash ? ` after ৳${fmt(res.cash)} held for open orders` : ""}.`);
@@ -261,7 +276,7 @@ export async function placeOrder(userId: number, input: OrderInput, actorId = us
     let ledgerId: number | null = null;
     if (status === "filled" && fillPrice != null) {
       ledgerId = await writeFill(c, userId, orderId, symbol, input.side, qty, fillPrice, tradeDate, rules, input.rationale?.trim() || null, input.tags || [], ctx, actorId);
-      const after = await validateLedger(await loadLedger(userId, c), rules);
+      const after = await validateLedger(await loadLedger(userId, c), rules, userId);
       if (!after.ok) throw new HttpError(400, after.errors[0]);
     }
     return { orderId, status, fillPrice, tradeDate, ledgerId, fees: status === "filled" ? fees : 0 };
@@ -358,7 +373,7 @@ export async function processOpenOrders() {
           const still = await c.query("SELECT id FROM orders WHERE id = $1 AND status = 'open' FOR UPDATE", [o.id]);
           if (!still.rowCount) return;
           await writeFill(c, o.user_id, o.id, o.symbol, o.side, o.quantity, price!, date, rules, o.rationale, o.tags, o.context, o.user_id);
-          const after = await validateLedger(await loadLedger(o.user_id, c), rules);
+          const after = await validateLedger(await loadLedger(o.user_id, c), rules, o.user_id);
           if (!after.ok) throw new HttpError(400, after.errors[0]);
         }).then(
           () => filled++,
@@ -391,7 +406,7 @@ export async function adjustBalance(userId: number, actorId: number, amount: num
       `INSERT INTO ledger (user_id, kind, gross, cash, trade_date, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
       [userId, kind, Math.abs(amount), Math.round(amount * 100) / 100, date, note.trim() + (actorId !== userId ? " (by superuser)" : ""), actorId]
     );
-    const after = await validateLedger(await loadLedger(userId, c), rules);
+    const after = await validateLedger(await loadLedger(userId, c), rules, userId);
     if (!after.ok) throw new HttpError(400, after.errors[0]);
     await audit(actorId, "balance.adjust", userId, { amount, date, note });
     return { id: r.rows[0].id };
@@ -404,7 +419,7 @@ export async function corporateAction(userId: number, actorId: number, input: { 
   return tx(async (c) => {
     await c.query("SELECT pg_advisory_xact_lock($1)", [userId]);
     const entries = await loadLedger(userId, c);
-    const before = await validateLedger(entries.filter((e) => e.trade_date <= input.date), rules);
+    const before = await validateLedger(entries, rules, userId, input.date);
     const held = before.positions.get(symbol)?.qty || 0;
     if (held <= 0) throw new HttpError(400, `You did not hold ${symbol} on ${input.date}.`);
     if (input.kind === "dividend") {
@@ -423,7 +438,7 @@ export async function corporateAction(userId: number, actorId: number, input: { 
         [userId, symbol, shares, input.date, input.note || `${input.amount}% stock dividend`, actorId]
       );
     }
-    const after = await validateLedger(await loadLedger(userId, c), rules);
+    const after = await validateLedger(await loadLedger(userId, c), rules, userId);
     if (!after.ok) throw new HttpError(400, after.errors[0]);
   });
 }

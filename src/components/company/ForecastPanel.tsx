@@ -6,11 +6,39 @@ import { Seg, Empty } from "../ui";
 import { Icon } from "../Icon";
 import { api, toast, useApi } from "@/lib/client";
 import { n2, pct, date as fdate, tone } from "@/lib/shared/format";
+import { calcHold } from "@/lib/shared/calc";
 import type { Bar } from "./PriceChart";
 
 type Mode = "future" | "backtest";
 
-export function ForecastPanel({ symbol, bars, onUse }: { symbol: string; bars: Bar[]; onUse?: (ctx: Record<string, unknown>) => void }) {
+export interface ForecastPick {
+  date: string;
+  price: number;
+  x: number;
+  y: number;
+  future: boolean;
+}
+
+export function ForecastPanel({
+  symbol,
+  bars,
+  onUse,
+  onPick,
+  actions = [],
+  commissionPct = 0.4,
+  settlement = 2,
+  dividendTaxPct = 0,
+}: {
+  symbol: string;
+  bars: Bar[];
+  onUse?: (ctx: Record<string, unknown>) => void;
+  onPick?: (p: ForecastPick) => void;
+  actions?: { record_date: string; cash_per_share: number; stock_pct: number }[];
+  commissionPct?: number;
+  settlement?: number;
+  dividendTaxPct?: number;
+}) {
+  const [invest, setInvest] = useState("100000");
   const [mode, setMode] = useState<Mode>("future");
   const [primary, setPrimary] = useState("holt");
   const [compare, setCompare] = useState<string[]>(["naive", "linreg", "ar"]);
@@ -136,8 +164,47 @@ export function ForecastPanel({ symbol, bars, onUse }: { symbol: string; bars: B
           </div>
         )}
         <section className="panel">
-          <div className="p-2">{option && <Chart option={option} height={420} />}</div>
+          <div className="p-2">
+            {option && (
+              <Chart
+                option={option}
+                height={420}
+                onAxisClick={(a) => {
+                  const dates: string[] = (option.xAxis as any).data;
+                  const d = dates[a.index];
+                  if (!d || !onPick) return;
+                  const fi = fdates.indexOf(d);
+                  const price = fi >= 0 && runs[0] ? runs[0].out.values[fi] : bars.find((b) => b.d === d)?.c;
+                  if (price) onPick({ date: d, price, x: a.x, y: a.y, future: fi >= 0 && mode === "future" });
+                }}
+              />
+            )}
+            {onPick && <p className="hint px-2">Tap any day on the chart to buy or sell at that price, or to use the day in the profit calculator.</p>}
+          </div>
         </section>
+        {mode === "future" && runs[0] && (
+          <section className="panel overflow-x-auto">
+            <div className="panel-head flex-wrap">
+              <h2>If you buy now and sell on a forecast day</h2>
+              <label className="flex items-center gap-2 text-sm">
+                Invest ৳
+                <input className="input fig w-32" inputMode="numeric" value={invest} onChange={(e) => setInvest(e.target.value.replace(/[^\d]/g, ""))} aria-label="Amount to invest" />
+              </label>
+            </div>
+            <YieldTable
+              base={{ date: bars[bars.length - 1].d, price: closes[closes.length - 1] }}
+              dates={fdates}
+              out={runs[0].out}
+              amount={Number(invest) || 0}
+              calendar={bars.map((b) => b.d)}
+              actions={actions}
+              commissionPct={commissionPct}
+              settlement={settlement}
+              dividendTaxPct={dividendTaxPct}
+              onRow={(d, price) => onPick?.({ date: d, price, x: 0, y: 0, future: true })}
+            />
+          </section>
+        )}
         {mode === "backtest" && metrics.length > 0 && (
           <section className="panel overflow-x-auto">
             <div className="panel-head"><h2>How each model did from {fdate(baseDate)}</h2></div>
@@ -213,6 +280,60 @@ export function ForecastPanel({ symbol, bars, onUse }: { symbol: string; bars: B
         <SavedForecasts items={saved?.forecasts || []} onDelete={async (id) => { await api(`/api/forecasts/${id}`, { method: "DELETE" }); mutate(); }} />
       </aside>
     </div>
+  );
+}
+
+function YieldTable({
+  base,
+  dates,
+  out,
+  amount,
+  calendar,
+  actions,
+  commissionPct,
+  settlement,
+  dividendTaxPct,
+  onRow,
+}: {
+  base: { date: string; price: number };
+  dates: string[];
+  out: { values: number[]; lo: number[]; hi: number[] };
+  amount: number;
+  calendar: string[];
+  actions: { record_date: string; cash_per_share: number; stock_pct: number }[];
+  commissionPct: number;
+  settlement: number;
+  dividendTaxPct: number;
+  onRow: (date: string, price: number) => void;
+}) {
+  // Show every day for short horizons, about 15 evenly spaced days for long ones (always including the last).
+  const step = Math.max(1, Math.ceil(dates.length / 15));
+  const idx = dates.map((_, i) => i).filter((i) => i % step === step - 1 || i === dates.length - 1);
+  const calc = (i: number, price: number) =>
+    calcHold({ buyDate: base.date, buyPrice: base.price, sellDate: dates[i], sellPrice: price, amount, commissionPct, settlement, calendar, actions, dividendTaxPct });
+  return (
+    <table className="tbl">
+      <thead>
+        <tr><th>Sell on</th><th>Expected price</th><th>Profit</th><th>Return</th><th className="hidden sm:table-cell">Yearly rate</th><th className="hidden md:table-cell">95% range of return</th><th /></tr>
+      </thead>
+      <tbody>
+        {idx.map((i) => {
+          const r = calc(i, out.values[i]);
+          const lo = calc(i, out.lo[i]), hi = calc(i, out.hi[i]);
+          return (
+            <tr key={dates[i]}>
+              <td className="l fig">{fdate(dates[i])}</td>
+              <td className="fig">৳{n2(out.values[i])}</td>
+              <td className={`fig ${tone(r.pnl)}`}>{r.pnl >= 0 ? "+" : "−"}৳{Math.abs(Math.round(r.pnl)).toLocaleString("en-IN")}{r.dividends ? <span className="block text-xs text-muted">incl. ৳{Math.round(r.dividends).toLocaleString("en-IN")} dividend</span> : null}</td>
+              <td className={`fig ${tone(r.returnPct)}`}>{pct(r.returnPct)}</td>
+              <td className={`fig hidden sm:table-cell ${tone(r.annualPct)}`}>{r.annualPct == null ? "—" : pct(r.annualPct, 1)}</td>
+              <td className="fig hidden md:table-cell">{pct(lo.returnPct, 1)} to {pct(hi.returnPct, 1)}</td>
+              <td><button className="btn btn-sm" onClick={() => onRow(dates[i], out.values[i])}>Order</button></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 

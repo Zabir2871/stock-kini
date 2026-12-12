@@ -17,5 +17,8 @@ export const GET = route(async (req) => {
     q("SELECT symbol, model, base_date::text AS base_date, horizon, backtest, note, created_at FROM forecasts WHERE user_id = $1 ORDER BY created_at", [userId]),
     getRules(),
   ]);
-  return { generatedAt: new Date().toISOString(), user, portfolio, ledger, orders, notes, forecasts, rules: { commissionPct: rules.commissionPct, settlementDays: rules.settlementDays, circuitTiers: rules.circuitTiers, riskFreePct: rules.riskFreePct } };
+  // Automatic record-date dividends become part of the transaction list.
+  for (const e of portfolio.autoDividends || []) (ledger as any[]).push({ ...e, order_type: null, company: null, created_at: null });
+  (ledger as any[]).sort((a, b) => (a.trade_date < b.trade_date ? -1 : a.trade_date > b.trade_date ? 1 : (a.id < 0 ? 1e9 : a.id) - (b.id < 0 ? 1e9 : b.id)));
+  return { generatedAt: new Date().toISOString(), user, portfolio, ledger, orders, notes, forecasts, rules: { dividendTaxPct: rules.dividendTaxPct, autoDividends: rules.autoDividends, commissionPct: rules.commissionPct, settlementDays: rules.settlementDays, circuitTiers: rules.circuitTiers, riskFreePct: rules.riskFreePct } };
 });

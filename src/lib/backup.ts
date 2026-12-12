@@ -96,7 +96,7 @@ export async function importUser(userId: number, actorId: number, raw: unknown, 
     for (const w of data.watchlist) await c.query("INSERT INTO watchlist (user_id, symbol) VALUES ($1,$2) ON CONFLICT DO NOTHING", [userId, w.symbol]);
 
     const all: LedgerEntry[] = (await c.query("SELECT id, kind, symbol, quantity, price, gross, fees, cash, trade_date::text AS trade_date FROM ledger WHERE user_id = $1", [userId])).rows;
-    const check = await validateLedger(all, rules);
+    const check = await validateLedger(all, rules, userId);
     if (!check.ok) throw new HttpError(400, `The backup does not add up, so nothing was imported. First problem: ${check.errors[0]}`);
     await audit(actorId, "backup.import", userId, { mode, ledger: added });
     return { added, total: all.length };

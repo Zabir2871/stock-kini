@@ -63,6 +63,12 @@ async function init() {
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
       [JSON.stringify(SCHEMA_VERSION)]
     );
+    // v2: reasoning became optional. Flip the stored rule once; the superuser can turn it back on.
+    const done = await c.query("SELECT 1 FROM settings WHERE key = 'migr_v2_rationale_optional'");
+    if (!done.rowCount) {
+      await c.query(`UPDATE settings SET value = jsonb_set(value, '{requireRationale}', 'false') WHERE key = 'rules'`);
+      await c.query(`INSERT INTO settings (key, value) VALUES ('migr_v2_rationale_optional', 'true') ON CONFLICT DO NOTHING`);
+    }
   } finally {
     await c.query("SELECT pg_advisory_unlock(54105410)").catch(() => {});
     c.release();

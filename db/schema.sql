@@ -212,3 +212,25 @@ CREATE TABLE IF NOT EXISTS sync_log (
   started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   finished_at TIMESTAMPTZ
 );
+
+-- v2 ------------------------------------------------------------------------
+
+-- Dividends and bonus shares by record date. user_id NULL = applies to everyone (from DSE or the superuser);
+-- a user id = a student's own entry that only affects their account.
+CREATE TABLE IF NOT EXISTS corporate_actions (
+  id             SERIAL PRIMARY KEY,
+  symbol         TEXT NOT NULL,
+  record_date    DATE NOT NULL,
+  cash_per_share DOUBLE PRECISION NOT NULL DEFAULT 0,  -- Taka per share
+  stock_pct      DOUBLE PRECISION NOT NULL DEFAULT 0,  -- bonus shares, % of holding
+  source         TEXT NOT NULL DEFAULT 'manual',       -- dse-news | manual
+  note           TEXT,
+  user_id        INT REFERENCES users(id) ON DELETE CASCADE,
+  created_by     INT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS corporate_actions_unique ON corporate_actions (symbol, record_date, COALESCE(user_id, 0));
+
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS details_attempted_at TIMESTAMPTZ;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS details_error TEXT;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS news_scanned_at TIMESTAMPTZ;

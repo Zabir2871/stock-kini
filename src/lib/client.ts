@@ -21,7 +21,7 @@ export function setViewAs(id: number | null) {
 
 function withAs(url: string) {
   const as = viewAs();
-  if (!as || !/^\/api\/(portfolio|ledger|orders|balance|corporate-action|notes|forecasts|backup|report)/.test(url)) return url;
+  if (!as || !/^\/api\/(portfolio|positions|ledger|orders|balance|corporate-action|notes|forecasts|backup|report)/.test(url)) return url;
   return url + (url.includes("?") ? "&" : "?") + "as=" + as;
 }
 

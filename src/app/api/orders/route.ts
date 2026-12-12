@@ -12,7 +12,7 @@ const Schema = z.object({
   limitPrice: z.number().positive().nullable().optional(),
   date: z.string().nullable().optional(),
   rationale: z.string().max(5000).optional(),
-  tags: z.array(z.string().max(30)).max(10).optional(),
+  tags: z.array(z.string().max(40)).max(30).optional(),
   context: z.record(z.string(), z.any()).optional(),
 });
 

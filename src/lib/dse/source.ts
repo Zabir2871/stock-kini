@@ -550,25 +550,164 @@ function findDeep(v: any, test: (o: any) => boolean): any {
   return null;
 }
 
-export async function fetchCompanyDetails(symbol: string): Promise<Record<string, any> | null> {
-  const code = symbol.trim().toUpperCase();
+/** Company profile from the current site's page data (Next.js RSC payload). */
+async function companyFromNewSite(code: string): Promise<Record<string, any>> {
   let last: unknown;
   for (const base of NEW_BASES) {
     try {
-      const r = await get(`${base}/company/${encodeURIComponent(code)}`, {}, 25000, 1);
+      const r = await get(`${base}/company/${encodeURIComponent(code)}`, {}, 20000, 0);
       const html = await r.text();
       const rows = rscRows(html);
-      const company = findDeep([...rows.values()], (o) => String(o.code ?? "").toUpperCase() === code && ("authorizedCapital" in o || "sector" in o));
-      if (!company) throw new Error("company data not found in page");
-      const resolved = rscResolve(company, rows);
-      mark("company", true, base);
-      return resolved;
+      if (!rows.size) throw new Error(`company page for ${code} had no page data (${html.length} bytes; possibly a bot check)`);
+      const company = findDeep([...rows.values()], (o) => String(o.code ?? o.tradingCode ?? "").toUpperCase() === code && ("authorizedCapital" in o || "sector" in o || "paidUpCapital" in o));
+      if (!company) throw new Error(`company data for ${code} not found in the page`);
+      return { ...rscResolve(company, rows), _source: base };
     } catch (e) {
       last = e;
     }
   }
-  mark("company", false, undefined, (last as Error)?.message);
-  return null;
+  throw last instanceof Error ? last : new Error(String(last));
+}
+
+/** Company profile from the legacy displayCompany.php page: label cells followed by value cells. */
+export function parseLegacyCompany(html: string, code: string): Record<string, any> {
+  const root = parse(html);
+  const text = root.text.replace(/\s+/g, " ");
+  if (!text.toUpperCase().includes(code)) throw new Error(`legacy page does not mention ${code}`);
+  const map = new Map<string, string>();
+  for (const tr of root.querySelectorAll("tr")) {
+    const cs = tr.querySelectorAll("th,td").map((c: HTMLElement) => c.text.replace(/\s+/g, " ").trim());
+    for (let i = 0; i + 1 < cs.length; i++) {
+      const k = cs[i].replace(/[:*]/g, "").trim().toLowerCase();
+      if (k && k.length < 60 && cs[i + 1] && !map.has(k)) map.set(k, cs[i + 1]);
+    }
+  }
+  const get = (re: RegExp) => {
+    for (const [k, v] of map) if (re.test(k)) return v;
+    return null;
+  };
+  const nameM = text.match(/Company Name\s*:?\s*(.+?)\s*(?:Trading Code|Scrip Code)/i);
+  const catM = text.match(/Market Category\s*:?\s*([ABGNZ])\b/i);
+  const webM = text.match(/\b(?:https?:\/\/)?(www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+)/i);
+  const share = (label: string) => {
+    const m = text.match(new RegExp(`${label}\\s*:?\\s*([0-9]+(?:\\.[0-9]+)?)`, "i"));
+    return m ? Number(m[1]) : null;
+  };
+  const out: Record<string, any> = {
+    code,
+    name: nameM?.[1]?.trim() || null,
+    sector: get(/^sector$/) || get(/^sector/),
+    category: (get(/market category/) || catM?.[1] || "").trim().slice(0, 1).toUpperCase() || null,
+    faceValue: num(get(/face.*value/)),
+    marketLot: num(get(/market lot/)),
+    paidUpCapital: num(get(/paid.?up capital/)),
+    authorizedCapital: num(get(/authori[sz]ed capital/)),
+    totalOutstandingSecurities: num(get(/total no\.? of outstanding|outstanding securities/)),
+    listingYear: get(/listing year/),
+    yearEnd: get(/year end/),
+    webAddress: get(/web ?address|website/) || webM?.[1] || null,
+    _source: "legacy",
+  };
+  const sp = { sponsorDirector: share("Sponsor\\/Director"), govt: share("Govt"), institute: share("Institute"), foreign: share("Foreign"), public: share("Public") };
+  if (Object.values(sp).some((v) => v != null)) out.sharePattern = [sp];
+  if (!out.sector && !out.paidUpCapital && !out.name) throw new Error(`legacy page for ${code} had no profile fields`);
+  return out;
+}
+
+async function companyFromLegacy(code: string) {
+  const { html, via } = await getLegacyHtml(`displayCompany.php?name=${encodeURIComponent(code)}`);
+  return { ...parseLegacyCompany(html, code), _source: via };
+}
+
+/**
+ * Company profile: the current site first, then the legacy site. Throws with both reasons if neither works,
+ * so the superuser console can show what went wrong.
+ */
+export async function fetchCompanyDetails(symbol: string): Promise<Record<string, any>> {
+  const code = symbol.trim().toUpperCase();
+  try {
+    const d = await companyFromNewSite(code);
+    mark("company", true, d._source);
+    return d;
+  } catch (e1) {
+    try {
+      const d = await companyFromLegacy(code);
+      mark("company", true, d._source);
+      return d;
+    } catch (e2) {
+      const msg = `dse.com.bd: ${(e1 as Error).message}; old.dsebd.org: ${(e2 as Error).message}`;
+      mark("company", false, undefined, msg);
+      throw new Error(msg);
+    }
+  }
+}
+
+/* ---------------- P/E for all companies (one page) ---------------- */
+
+export async function fetchAllPE(): Promise<Map<string, number>> {
+  const parsePE = (html: string) => {
+    const out = new Map<string, number>();
+    for (const tr of parse(html).querySelectorAll("tr")) {
+      const cs = tr.querySelectorAll("td").map((c: HTMLElement) => c.text.replace(/\s+/g, " ").trim());
+      if (cs.length < 5) continue;
+      const code = cs[1];
+      if (!/^[A-Z0-9&.\-]{2,}$/.test(code) || num(cs[2]) == null) continue;
+      const pe = num(cs[4]);
+      if (pe != null) out.set(code, pe);
+    }
+    return out;
+  };
+  const tries: [string, () => Promise<string>][] = [
+    ["dse.com.bd/pe", async () => (await get(`${NEW_BASES[0]}/pe`, {}, 25000, 1)).text()],
+    ["legacy latest_PE.php", async () => (await getLegacyHtml("latest_PE.php")).html],
+  ];
+  const errs: string[] = [];
+  for (const [name, f] of tries) {
+    try {
+      const m = parsePE(await f());
+      if (m.size > 20) {
+        mark("pe", true, name);
+        return m;
+      }
+      errs.push(`${name}: only ${m.size} rows`);
+    } catch (e) {
+      errs.push(`${name}: ${(e as Error).message}`);
+    }
+  }
+  mark("pe", false, undefined, errs.join("; "));
+  throw new Error(errs.join("; "));
+}
+
+/* ---------------- industry of every company (legacy industry listing) ---------------- */
+
+export async function fetchIndustries(): Promise<Map<string, string>> {
+  const { html } = await getLegacyHtml("by_industrylisting.php");
+  const links = new Map<string, string>();
+  for (const a of parse(html).querySelectorAll("a")) {
+    const href = a.getAttribute("href") || "";
+    const name = a.text.replace(/\s+/g, " ").trim();
+    if (/industryno=/i.test(href) && name) links.set(href, name);
+  }
+  if (!links.size) throw new Error("industry listing page has no industry links");
+  const out = new Map<string, string>();
+  const list = [...links.entries()];
+  for (let i = 0; i < list.length; i += 4) {
+    await Promise.all(
+      list.slice(i, i + 4).map(async ([href, name]) => {
+        try {
+          const { html: page } = await getLegacyHtml(href.replace(/^\//, "").replace(/^https?:\/\/[^/]+\//, ""));
+          for (const a of parse(page).querySelectorAll("a")) {
+            const m = (a.getAttribute("href") || "").match(/displayCompany\.php\?name=([^&"']+)/i);
+            if (m) out.set(decodeURIComponent(m[1]).trim().toUpperCase(), name);
+          }
+        } catch {
+          /* one industry failing does not stop the rest */
+        }
+      })
+    );
+  }
+  mark("industries", out.size > 0, "old.dsebd.org", out.size ? undefined : "no companies found");
+  return out;
 }
 
 /* ---------------- news ---------------- */
@@ -581,15 +720,50 @@ export interface NewsItem {
   type: string;
 }
 
-export async function fetchNews(code: string): Promise<NewsItem[]> {
+export async function fetchNews(code?: string): Promise<NewsItem[]> {
   try {
-    const { data, via } = await getJson("api/live/news", { code });
+    const { data, via } = await getJson("api/live/news", code ? { code } : {});
     mark("news", true, via);
     return colsToObjects(data)
-      .slice(0, 40)
-      .map((r) => ({ code: r.code, title: r.summary ?? r.title ?? "", body: r.body ?? r.news ?? "", date: r.filedAt ?? r.date ?? "", type: r.type ?? "" }));
+      .slice(0, code ? 60 : 400)
+      .map((r) => ({ code: r.code ?? r.tradingCode ?? code ?? "", title: r.summary ?? r.title ?? "", body: r.body ?? r.news ?? "", date: r.filedAt ?? r.date ?? "", type: r.type ?? "" }));
   } catch (e) {
     mark("news", false, undefined, (e as Error).message);
     return [];
   }
+}
+
+/* ---------------- dividends announced in news ---------------- */
+
+export interface DividendNotice {
+  symbol: string;
+  recordDate: string;
+  cashPerShare: number;
+  stockPct: number;
+  text: string;
+}
+
+/**
+ * Reads a DSE announcement such as "The Board of Directors has recommended 35% Cash Dividend ... Record Date: 19.03.2026"
+ * and returns the dividend per share (percent of face value) and the record date.
+ */
+export function parseDividendNews(item: { code: string; title: string; body: string }, faceValue = 10): DividendNotice | null {
+  const t = `${item.title} ${item.body}`.replace(/\s+/g, " ");
+  if (!/dividend/i.test(t) || /no dividend/i.test(t)) return null;
+  const rec = t.match(/record\s*date\s*(?:is|:|-|for[^:]*:)?\s*(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})/i);
+  if (!rec) return null;
+  const year = rec[3].length === 2 ? `20${rec[3]}` : rec[3];
+  const recordDate = `${year}-${rec[2].padStart(2, "0")}-${rec[1].padStart(2, "0")}`;
+  if (isNaN(Date.parse(recordDate))) return null;
+  const pctOf = (re: RegExp) => {
+    const m = t.match(re);
+    return m ? Number(m[1]) : 0;
+  };
+  let cashPct = pctOf(/(\d+(?:\.\d+)?)\s*%\s*(?:final\s+|interim\s+|special\s+)?cash/i) || pctOf(/cash\s+dividend\s+(?:of\s+|@\s*)?(\d+(?:\.\d+)?)\s*%/i);
+  const stockPct = pctOf(/(\d+(?:\.\d+)?)\s*%\s*(?:final\s+|interim\s+)?(?:stock|bonus)/i) || pctOf(/(?:stock|bonus)\s+dividend\s+(?:of\s+|@\s*)?(\d+(?:\.\d+)?)\s*%/i);
+  let cashPerShare = (cashPct / 100) * faceValue;
+  const perUnit = t.match(/Tk\.?\s*(\d+(?:\.\d+)?)\s*per\s*(?:unit|share)/i);
+  if (!cashPct && perUnit) cashPerShare = Number(perUnit[1]);
+  if (!cashPerShare && !stockPct) return null;
+  return { symbol: item.code, recordDate, cashPerShare: Math.round(cashPerShare * 10000) / 10000, stockPct, text: t.slice(0, 400) };
 }

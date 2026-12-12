@@ -170,7 +170,7 @@ export function PortfolioPage() {
           <div className="scroll-thin overflow-x-auto">
             <table className="tbl">
               <thead>
-                <tr><th>Company</th><th>Shares</th><th className="hidden md:table-cell" title="Settled shares you can sell now">Sellable</th><th>Avg cost</th><th>Price</th><th className="hidden sm:table-cell">Today</th><th>Value</th><th>Profit / loss</th><th className="hidden md:table-cell">Weight</th><th /></tr>
+                <tr><th>Company</th><th>Shares</th><th className="hidden md:table-cell" title="Settled shares you can sell now">Sellable</th><th>Avg cost</th><th>Price</th><th className="hidden sm:table-cell">Today</th><th>Value</th><th title="Unrealised gain plus dividends received while holding">Profit / loss</th><th className="hidden md:table-cell">Weight</th><th /></tr>
               </thead>
               <tbody>
                 {p.holdings.filter((h: any) => h.qty > 0).map((h: any) => (
@@ -187,7 +187,10 @@ export function PortfolioPage() {
                     <td className="fig">{n2(h.price)}</td>
                     <td className={`fig hidden sm:table-cell ${tone(h.dayChangePct)}`}>{pct(h.dayChangePct)}</td>
                     <td className="fig">{tk(h.value, 0)}</td>
-                    <td className={`fig ${tone(h.unrealized)}`}>{signed(h.unrealized, 0)}<span className="block text-xs">{pct(h.unrealizedPct)}</span></td>
+                    <td className={`fig ${tone(h.unrealized + h.dividends)}`}>
+                      {signed(h.unrealized + h.dividends, 0)}
+                      <span className="block text-xs">{pct(h.cost ? ((h.unrealized + h.dividends) / h.cost) * 100 : 0)}{h.dividends ? ` · incl. ${tk(h.dividends, 0)} dividends` : ""}</span>
+                    </td>
                     <td className="fig hidden md:table-cell">
                       <span className="flex items-center justify-end gap-2">{h.weight.toFixed(1)}%<span className="h-1.5 w-12 overflow-hidden rounded-full bg-surface-2"><span className="block h-full bg-accent" style={{ width: `${Math.min(100, h.weight)}%` }} /></span></span>
                     </td>
@@ -240,6 +243,12 @@ export function PortfolioPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel">
           <div className="panel-head"><h2>Closed trades</h2><span className="hint">average cost method</span></div>
+          {p.autoDividends?.length > 0 && (
+            <div className="border-b border-line px-4 py-2 text-sm">
+              <b>Dividends credited by record date:</b>{" "}
+              {p.autoDividends.map((e: any) => `${e.symbol} ${fdate(e.trade_date)} ${e.kind === "bonus" ? `+${e.quantity} shares` : tk(e.cash, 0)}`).join(" · ")}
+            </div>
+          )}
           {!p.closed.length ? (
             <p className="p-4 text-sm text-muted">Realised profit appears here after you sell.</p>
           ) : (
@@ -448,6 +457,7 @@ function AdjustBalance({ open, onClose }: { open: boolean; onClose: () => void }
 }
 
 function CorporateAction({ open, onClose, holdings }: { open: boolean; onClose: () => void; holdings: string[] }) {
+  const [how, setHow] = useState<"record" | "manual">("record");
   const [kind, setKind] = useState<"dividend" | "bonus">("dividend");
   const [symbol, setSymbol] = useState("");
   const [amount, setAmount] = useState("");
@@ -456,9 +466,15 @@ function CorporateAction({ open, onClose, holdings }: { open: boolean; onClose: 
   async function save() {
     setBusy(true);
     try {
-      await api("/api/corporate-action", { body: { kind, symbol: symbol || holdings[0], amount: Number(amount), date: d } });
-      toast(kind === "dividend" ? "Cash dividend recorded." : "Bonus shares added.");
-      globalMutate((k) => typeof k === "string" && /\/api\/(portfolio|ledger)/.test(k));
+      const sym = symbol || holdings[0];
+      if (how === "record") {
+        await api("/api/corporate-actions", { body: { symbol: sym, recordDate: d, cashPerShare: kind === "dividend" ? Number(amount) : 0, stockPct: kind === "bonus" ? Number(amount) : 0, forEveryone: false } });
+        toast("Saved. It is credited automatically if you held settled shares on the record date.");
+      } else {
+        await api("/api/corporate-action", { body: { kind, symbol: sym, amount: Number(amount), date: d } });
+        toast(kind === "dividend" ? "Cash dividend recorded." : "Bonus shares added.");
+      }
+      globalMutate((k) => typeof k === "string" && /\/api\/(portfolio|ledger|positions|corporate-actions)/.test(k));
       onClose();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -469,22 +485,30 @@ function CorporateAction({ open, onClose, holdings }: { open: boolean; onClose: 
   return (
     <Modal open={open} onClose={onClose} title="Record a dividend or bonus">
       <div className="flex flex-col gap-3">
-        <p className="text-sm text-muted">If you held shares on a record date, add the dividend here. Look up the declared amount on the company's News tab.</p>
+        <p className="text-sm text-muted">
+          Dividends announced on DSE are picked up and credited automatically. Add one here if it is missing. With a record date, Stock Kini checks you held settled shares on that day; if you sold before it, nothing is credited.
+        </p>
+        <Seg<"record" | "manual"> label="How" value={how} onChange={setHow} options={[{ v: "record", label: "By record date (checked)" }, { v: "manual", label: "Credit directly" }]} />
         <Seg<"dividend" | "bonus"> label="Kind" value={kind} onChange={setKind} options={[{ v: "dividend", label: "Cash dividend" }, { v: "bonus", label: "Stock dividend (bonus)" }]} />
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="label" htmlFor="cs">Company</label>
-            <select id="cs" className="select" value={symbol || holdings[0] || ""} onChange={(e) => setSymbol(e.target.value)}>
-              {holdings.map((h) => <option key={h}>{h}</option>)}
-            </select>
+            {how === "manual" ? (
+              <select id="cs" className="select" value={symbol || holdings[0] || ""} onChange={(e) => setSymbol(e.target.value)}>
+                {holdings.map((h) => <option key={h}>{h}</option>)}
+              </select>
+            ) : (
+              <input id="cs" className="input fig" list="cs-hold" value={symbol} placeholder={holdings[0] || "GP"} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
+            )}
+            <datalist id="cs-hold">{holdings.map((h) => <option key={h} value={h} />)}</datalist>
           </div>
           <div><label className="label" htmlFor="cd">Record date</label><input id="cd" type="date" className="input" value={d} onChange={(e) => setD(e.target.value)} /></div>
         </div>
         <div>
-          <label className="label" htmlFor="ca">{kind === "dividend" ? "Taka per share" : "Bonus percent (10 = 1 new share per 10 held)"}</label>
+          <label className="label" htmlFor="ca">{kind === "dividend" ? "Taka per share (35% on a ৳10 face value = 3.5)" : "Bonus percent (10 = 1 new share per 10 held)"}</label>
           <input id="ca" className="input fig" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
         </div>
-        <button className="btn btn-primary" onClick={save} disabled={busy || !Number(amount) || !holdings.length}>{busy ? "Saving…" : "Record"}</button>
+        <button className="btn btn-primary" onClick={save} disabled={busy || !Number(amount) || (how === "manual" && !holdings.length) || (how === "record" && !(symbol || holdings[0]))}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </Modal>
   );
