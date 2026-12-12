@@ -7,6 +7,7 @@ import { CategoryBadge, Empty } from "../ui";
 import { Icon } from "../Icon";
 import { n2, n0, pct, mn, tone } from "@/lib/shared/format";
 import { api, toast, useApi } from "@/lib/client";
+import { T } from "../Tip";
 
 type SortKey = "symbol" | "ltp" | "changePct" | "change" | "high" | "low" | "ycp" | "volume" | "valueMn" | "trades" | "mcapMn" | "pe" | "ifSold";
 
@@ -26,13 +27,14 @@ export function ifSold(p: Pos | undefined, price: number | null | undefined, pct
   return { pnl, pct: p.cost ? (pnl / p.cost) * 100 : 0, value: gross - fee, qty: p.qty };
 }
 
-export function Board({ rows, past }: { rows: BoardRow[]; past: string | null }) {
+export function Board({ rows, past, listed }: { rows: BoardRow[]; past: string | null; listed?: number | null }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [sector, setSector] = useState("");
   const [cats, setCats] = useState<string[]>([]);
   const [idx, setIdx] = useState("");
   const [type, setType] = useState("equity");
+  const [board, setBoard] = useState("");
   const [onlyTraded, setOnlyTraded] = useState(true);
   const [onlyWatch, setOnlyWatch] = useState(false);
   const [onlyMine, setOnlyMine] = useState(false);
@@ -78,6 +80,8 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
     setFlash(f);
   }, [rows, past]);
 
+  const boards = useMemo(() => [...new Set(rows.map((r) => r.board || "PUBLIC"))].sort(), [rows]);
+  const typeCount = (t: string) => rows.filter((r) => (r.type || "equity") === t).length;
   const sectors = useMemo(() => [...new Set(rows.map((r) => r.industry).filter(Boolean) as string[])].sort(), [rows]);
 
   const shown = useMemo(() => {
@@ -88,6 +92,7 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
       if (cats.length && !cats.includes(r.category || "")) return false;
       if (idx && !(r.indices || []).includes(idx)) return false;
       if (type && (r.type || "equity") !== type) return false;
+      if (board && (r.board || "PUBLIC") !== board) return false;
       if (onlyTraded && !(r.volume && r.volume > 0)) return false;
       if (onlyWatch && !watch.has(r.symbol)) return false;
       if (onlyMine && !pos[r.symbol]) return false;
@@ -101,7 +106,7 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
     });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, q, sector, cats, idx, type, onlyTraded, onlyWatch, onlyMine, watch, sort, posData]);
+  }, [rows, q, sector, cats, idx, type, board, onlyTraded, onlyWatch, onlyMine, watch, sort, posData]);
 
   async function toggleWatch(sym: string) {
     try {
@@ -116,7 +121,7 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
   const H = ({ k, children, className = "" }: { k: SortKey; children: React.ReactNode; className?: string }) => (
     <th className={className} aria-sort={sort.k === k ? (sort.dir === 1 ? "ascending" : "descending") : undefined}>
       <button onClick={() => setSort({ k, dir: sort.k === k ? (-sort.dir as 1 | -1) : k === "symbol" ? 1 : -1 })}>
-        {children}
+        <T noTap>{children}</T>
         {sort.k === k && <Icon name={sort.dir === 1 ? "up" : "down"} size={12} />}
       </button>
     </th>
@@ -139,11 +144,17 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
           ))}
         </select>
         <select className="select w-auto" value={type} onChange={(e) => setType(e.target.value)} aria-label="Instrument type">
-          <option value="equity">Shares</option>
-          <option value="mutual_fund">Mutual funds</option>
-          <option value="bond">Bonds</option>
-          <option value="">Everything</option>
+          <option value="equity">Shares ({typeCount("equity")})</option>
+          <option value="mutual_fund">Mutual funds ({typeCount("mutual_fund")})</option>
+          <option value="bond">Bonds ({typeCount("bond")})</option>
+          <option value="">Everything ({rows.length})</option>
         </select>
+        {boards.length > 1 && (
+          <select className="select w-auto" value={board} onChange={(e) => setBoard(e.target.value)} aria-label="Trading board" title="DSE trades shares on the main (PUBLIC) board; bonds trade on the DEBT and YIELD boards">
+            <option value="">All boards</option>
+            {boards.map((b) => <option key={b} value={b}>{b === "PUBLIC" ? "Main board" : `${b} board`}</option>)}
+          </select>
+        )}
         <select className="select w-auto" value={idx} onChange={(e) => setIdx(e.target.value)} aria-label="Index membership">
           <option value="">Any index</option>
           <option value="DSEX">In DSEX</option>
@@ -172,7 +183,10 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
         <label className="flex items-center gap-1.5 text-sm">
           <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} className="accent-[var(--accent)]" /> My holdings{Object.keys(pos).length ? ` (${Object.keys(pos).length})` : ""}
         </label>
-        <span className="fig ml-auto text-sm text-muted">{shown.length} of {rows.length}</span>
+        <span className="fig ml-auto text-right text-sm text-muted" title="Rows shown after your filters, out of every instrument on this board. Untick “Traded only” and pick “Everything” to see all of them.">
+          {shown.length} shown of {rows.length}
+          {!past && listed ? <span className="block text-xs">DSE lists {listed} securities</span> : null}
+        </span>
       </div>
 
       {(() => {
@@ -204,7 +218,7 @@ export function Board({ rows, past }: { rows: BoardRow[]; past: string | null })
                 <H k="changePct">Change</H>
                 {Object.keys(pos).length > 0 && (
                   <H k="ifSold" className="hidden sm:table-cell">
-                    <span title={past ? "Your profit or loss if you had sold everything you held that day at its closing price, after commission, dividends included" : "Your profit or loss if you sold everything you hold now at the last price, after commission, dividends included"}>
+                    <span>
                       If sold {past ? "that day" : "now"}
                     </span>
                   </H>

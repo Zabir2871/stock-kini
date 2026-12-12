@@ -3,6 +3,7 @@ import { Pool, type PoolClient, types } from "pg";
 import bcrypt from "bcryptjs";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema";
 import { DEFAULT_RULES } from "./shared/rules";
+import { normalizeIndustry, sectorOf, instrumentType } from "./shared/sectors";
 
 // Return DATE columns as plain "YYYY-MM-DD" strings and BIGINT as numbers.
 types.setTypeParser(1082, (v) => v);
@@ -68,6 +69,24 @@ async function init() {
     if (!done.rowCount) {
       await c.query(`UPDATE settings SET value = jsonb_set(value, '{requireRationale}', 'false') WHERE key = 'rules'`);
       await c.query(`INSERT INTO settings (key, value) VALUES ('migr_v2_rationale_optional', 'true') ON CONFLICT DO NOTHING`);
+    }
+    // v2.1: v2's "Fill industries" mislabelled companies (e.g. IDLC as Textile). Rebuild every industry from
+    // the stored DSE profile; anything without a profile is cleared and refilled from DSE's company list.
+    const fix = await c.query("SELECT 1 FROM settings WHERE key = 'migr_v21_industries'");
+    if (!fix.rowCount) {
+      const rows = (await c.query("SELECT symbol, details->>'sector' AS s FROM companies WHERE industry_source IS DISTINCT FROM 'manual'")).rows;
+      for (const r of rows) {
+        const ind = normalizeIndustry(r.s);
+        await c.query("UPDATE companies SET industry = $2, sector = $3, instrument_type = $4, industry_source = $5 WHERE symbol = $1", [
+          r.symbol,
+          ind,
+          ind ? sectorOf(ind) : null,
+          instrumentType(r.symbol, ind),
+          ind ? "profile" : null,
+        ]);
+      }
+      await c.query("DELETE FROM live_meta WHERE key = 'companyListAt'");
+      await c.query(`INSERT INTO settings (key, value) VALUES ('migr_v21_industries', 'true') ON CONFLICT DO NOTHING`);
     }
   } finally {
     await c.query("SELECT pg_advisory_unlock(54105410)").catch(() => {});

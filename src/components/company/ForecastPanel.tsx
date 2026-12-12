@@ -8,6 +8,7 @@ import { api, toast, useApi } from "@/lib/client";
 import { n2, pct, date as fdate, tone } from "@/lib/shared/format";
 import { calcHold } from "@/lib/shared/calc";
 import type { Bar } from "./PriceChart";
+import { SectionTitle, T } from "../Tip";
 
 type Mode = "future" | "backtest";
 
@@ -85,6 +86,10 @@ export function ForecastPanel({
       { name: "History", type: "line", data: [...train.slice(-look), ...new Array(fdates.length).fill(null)], showSymbol: false, lineStyle: { color: cssVar("--ink"), width: 2 }, itemStyle: { color: cssVar("--ink") } },
     ];
     const prim = runs[0].out;
+    if (prim.fitted?.length) {
+      const fit = prim.fitted.slice(-look).map((v) => (Number.isFinite(v) ? Number(v.toFixed(2)) : null));
+      series.push({ name: "Model fit (past)", type: "line", data: [...fit, ...new Array(fdates.length).fill(null)], showSymbol: false, lineStyle: { width: 1.3, type: "dotted", color: cssVar("--accent") }, itemStyle: { color: cssVar("--accent") } });
+    }
     series.push(
       { name: "95% band low", type: "line", data: pad(prim.lo), showSymbol: false, lineStyle: { opacity: 0 }, stack: "band", silent: true, tooltip: { show: false } },
       { name: "95% band", type: "line", data: pad(prim.hi.map((v, i) => v - prim.lo[i])).map((v, i) => (i < histDates.length - 1 ? null : i === histDates.length - 1 ? 0 : v)), showSymbol: false, lineStyle: { opacity: 0 }, areaStyle: { color: cssVar("--accent") + "33" }, stack: "band", silent: true, tooltip: { show: false } }
@@ -185,7 +190,7 @@ export function ForecastPanel({
         {mode === "future" && runs[0] && (
           <section className="panel overflow-x-auto">
             <div className="panel-head flex-wrap">
-              <h2>If you buy now and sell on a forecast day</h2>
+              <SectionTitle>If you buy now and sell on a forecast day</SectionTitle>
               <label className="flex items-center gap-2 text-sm">
                 Invest ৳
                 <input className="input fig w-32" inputMode="numeric" value={invest} onChange={(e) => setInvest(e.target.value.replace(/[^\d]/g, ""))} aria-label="Amount to invest" />
@@ -207,15 +212,15 @@ export function ForecastPanel({
         )}
         {mode === "backtest" && metrics.length > 0 && (
           <section className="panel overflow-x-auto">
-            <div className="panel-head"><h2>How each model did from {fdate(baseDate)}</h2></div>
+            <div className="panel-head"><SectionTitle>How each model did from {fdate(baseDate)}</SectionTitle></div>
             <MetricsTable rows={metrics} />
           </section>
         )}
         <section className="panel overflow-x-auto">
           <div className="panel-head">
-            <h2>Which model suits {symbol}?</h2>
+            <SectionTitle>Which model suits {symbol}?</SectionTitle>
             <button className="btn btn-sm" onClick={rank} disabled={ranking_busy}>
-              <Icon name="compare" size={15} /> {ranking_busy ? "Testing…" : ranking ? "Test again" : "Test all 12 models"}
+              <Icon name="compare" size={15} /> {ranking_busy ? "Testing…" : ranking ? "Test again" : `Test all ${MODELS.length} models`}
             </button>
           </div>
           {ranking ? (
@@ -231,7 +236,7 @@ export function ForecastPanel({
 
       <aside className="flex flex-col gap-4">
         <section className="panel">
-          <div className="panel-head"><h2>Model</h2></div>
+          <div className="panel-head"><SectionTitle>Model</SectionTitle></div>
           <div className="flex flex-col gap-3 p-4">
             <select className="select" value={primary} onChange={(e) => setPrimary(e.target.value)} aria-label="Main model">
               {(["baseline", "smoothing", "regression", "time series", "simulation", "pattern", "combined"] as const).map((f) => (
@@ -251,7 +256,7 @@ export function ForecastPanel({
             ))}
             {prim && end != null && (
               <div className="rounded-md bg-surface-2 p-3">
-                <div className="stat-label">After {h} sessions ({fdate(fdates[fdates.length - 1])})</div>
+                <div className="stat-label"><T>After {h} sessions ({fdate(fdates[fdates.length - 1])})</T></div>
                 <div className="stat-value">৳{n2(end)} <span className={`text-base ${tone(end - lastPrice)}`}>{pct(((end - (mode === "future" ? lastPrice : train[train.length - 1])) / (mode === "future" ? lastPrice : train[train.length - 1])) * 100)}</span></div>
                 <div className="hint">95% range ৳{n2(prim.lo[prim.lo.length - 1])} to ৳{n2(prim.hi[prim.hi.length - 1])}</div>
               </div>
@@ -267,7 +272,7 @@ export function ForecastPanel({
           </div>
         </section>
         <section className="panel">
-          <div className="panel-head"><h2>Compare with</h2></div>
+          <div className="panel-head"><SectionTitle>Compare with</SectionTitle></div>
           <div className="flex flex-col p-2">
             {MODELS.filter((m) => m.id !== primary).map((m) => (
               <label key={m.id} className="flex items-center gap-2 rounded px-2 py-1 text-sm hover:bg-surface-2">
@@ -314,7 +319,7 @@ function YieldTable({
   return (
     <table className="tbl">
       <thead>
-        <tr><th>Sell on</th><th>Expected price</th><th>Profit</th><th>Return</th><th className="hidden sm:table-cell">Yearly rate</th><th className="hidden md:table-cell">95% range of return</th><th /></tr>
+        <tr><th><T>Sell on</T></th><th><T>Expected price</T></th><th><T>Profit</T></th><th><T>Return</T></th><th className="hidden sm:table-cell"><T>Yearly rate</T></th><th className="hidden md:table-cell">95% range of return</th><th /></tr>
       </thead>
       <tbody>
         {idx.map((i) => {
@@ -342,7 +347,7 @@ function MetricsTable({ rows, onPick }: { rows: { id: string; m: Metrics | null 
   return (
     <table className="tbl">
       <thead>
-        <tr><th>Model</th><th title="Mean absolute percentage error">Avg error %</th><th title="Mean absolute error in Taka">Avg error ৳</th><th title="Root mean squared error">RMSE</th><th>Right direction</th><th title="Share of real prices inside the 95% band">Inside band</th>{onPick && <th />}</tr>
+        <tr><th><T>Model</T></th><th><T>Avg error %</T></th><th><T>Avg error ৳</T></th><th><T>RMSE</T></th><th><T>Right direction</T></th><th><T>Inside band</T></th>{onPick && <th />}</tr>
       </thead>
       <tbody>
         {rows.map((r) => {
@@ -367,7 +372,7 @@ function MetricsTable({ rows, onPick }: { rows: { id: string; m: Metrics | null 
 function SavedForecasts({ items, onDelete }: { items: any[]; onDelete: (id: number) => void }) {
   return (
     <section className="panel">
-      <div className="panel-head"><h2>Your saved forecasts</h2></div>
+      <div className="panel-head"><SectionTitle>Your saved forecasts</SectionTitle></div>
       {!items.length ? (
         <p className="p-4 text-sm text-muted">Saved forecasts are checked against real prices as the days pass.</p>
       ) : (

@@ -11,6 +11,7 @@ import { tk, n2, n0, pct, tone, short, date as fdate, signed } from "@/lib/share
 import { runModel } from "@/lib/shared/forecast";
 import { stdev } from "@/lib/shared/indicators";
 import { dhakaToday } from "@/lib/shared/rules";
+import { SectionTitle, T } from "./Tip";
 
 export function PortfolioPage() {
   const { data: p, isLoading, error } = useApi<any>("/api/portfolio", { refreshInterval: 60_000 });
@@ -149,19 +150,19 @@ export function PortfolioPage() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section className="panel">
           <div className="panel-head">
-            <h2>Growth of your account</h2>
+            <SectionTitle>Growth of your account</SectionTitle>
             <Seg<"value" | "return"> label="Show" value={curveView} onChange={setCurveView} options={[{ v: "value", label: "Taka" }, { v: "return", label: "% vs DSEX" }]} />
           </div>
           <div className="p-2">{curveOpt ? <Chart option={curveOpt} height={340} /> : <Empty title="Nothing to chart yet" />}</div>
         </section>
         <section className="panel">
-          <div className="panel-head"><h2>Where the money is</h2></div>
+          <div className="panel-head"><SectionTitle>Where the money is</SectionTitle></div>
           <div className="p-2">{allocOpt && <Chart option={allocOpt} height={340} />}</div>
         </section>
       </div>
 
       <section className="panel">
-        <div className="panel-head"><h2>Holdings</h2><Link href="/market" className="btn btn-sm"><Icon name="buy" size={15} />Find something to buy</Link></div>
+        <div className="panel-head"><SectionTitle>Holdings</SectionTitle><Link href="/market" className="btn btn-sm"><Icon name="buy" size={15} />Find something to buy</Link></div>
         {!p.holdings.filter((h: any) => h.qty > 0).length ? (
           <Empty icon="portfolio" title="You do not own any shares yet" action={<Link href="/market" className="btn btn-primary mt-2">Open the market board</Link>}>
             Pick a company on the market board, study its chart and forecast, then buy. You can also record trades at past closing prices from the start of the assignment.
@@ -170,7 +171,7 @@ export function PortfolioPage() {
           <div className="scroll-thin overflow-x-auto">
             <table className="tbl">
               <thead>
-                <tr><th>Company</th><th>Shares</th><th className="hidden md:table-cell" title="Settled shares you can sell now">Sellable</th><th>Avg cost</th><th>Price</th><th className="hidden sm:table-cell">Today</th><th>Value</th><th title="Unrealised gain plus dividends received while holding">Profit / loss</th><th className="hidden md:table-cell">Weight</th><th /></tr>
+                <tr><th><T>Company</T></th><th><T>Shares</T></th><th className="hidden md:table-cell"><T>Sellable</T></th><th><T>Avg cost</T></th><th><T>Price</T></th><th className="hidden sm:table-cell"><T>Today</T></th><th><T>Value</T></th><th><T>Profit / loss</T></th><th className="hidden md:table-cell"><T>Weight</T></th><th /></tr>
               </thead>
               <tbody>
                 {p.holdings.filter((h: any) => h.qty > 0).map((h: any) => (
@@ -207,7 +208,7 @@ export function PortfolioPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel">
-          <div className="panel-head"><h2>Risk measures</h2><span className="hint">{m.sessions} sessions</span></div>
+          <div className="panel-head"><SectionTitle>Risk measures</SectionTitle><span className="hint">{m.sessions} sessions</span></div>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-3 p-4 sm:grid-cols-3">
             {[
               ["Time-weighted return", pct(m.twrPct), "Return with deposits and withdrawals removed"],
@@ -224,7 +225,7 @@ export function PortfolioPage() {
               ["Winning trades", p.closed.length ? `${Math.round((p.closed.filter((c: any) => c.pnl > 0).length / p.closed.length) * 100)}%` : "—", ""],
             ].map(([k, v, t]) => (
               <div key={k} title={t}>
-                <dt className="stat-label">{k}</dt>
+                <dt className="stat-label"><T>{k}</T></dt>
                 <dd className="fig text-lg font-semibold">{v}</dd>
               </div>
             ))}
@@ -234,15 +235,15 @@ export function PortfolioPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {plOpt && <section className="panel"><div className="panel-head"><h2>Profit by company</h2><span className="hint">solid = still held, faded = already sold</span></div><div className="p-2"><Chart option={plOpt} height={280} /></div></section>}
-        {sectorOpt && <section className="panel"><div className="panel-head"><h2>By industry</h2></div><div className="p-2"><Chart option={sectorOpt} height={280} /></div></section>}
-        {ddOpt && <section className="panel"><div className="panel-head"><h2>Fall from your highest value</h2></div><div className="p-2"><Chart option={ddOpt} height={240} /></div></section>}
-        {retOpt && <section className="panel"><div className="panel-head"><h2>Daily returns</h2></div><div className="p-2"><Chart option={retOpt} height={240} /></div></section>}
+        {plOpt && <section className="panel"><div className="panel-head"><SectionTitle>Profit by company</SectionTitle><span className="hint">solid = still held, faded = already sold</span></div><div className="p-2"><Chart option={plOpt} height={280} /></div></section>}
+        {sectorOpt && <section className="panel"><div className="panel-head"><SectionTitle>By industry</SectionTitle></div><div className="p-2"><Chart option={sectorOpt} height={280} /></div></section>}
+        {ddOpt && <section className="panel"><div className="panel-head"><SectionTitle>Fall from your highest value</SectionTitle></div><div className="p-2"><Chart option={ddOpt} height={240} /></div></section>}
+        {retOpt && <section className="panel"><div className="panel-head"><SectionTitle>Daily returns</SectionTitle></div><div className="p-2"><Chart option={retOpt} height={240} /></div></section>}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel">
-          <div className="panel-head"><h2>Closed trades</h2><span className="hint">average cost method</span></div>
+          <div className="panel-head"><SectionTitle>Closed trades</SectionTitle><span className="hint">average cost method</span></div>
           {p.autoDividends?.length > 0 && (
             <div className="border-b border-line px-4 py-2 text-sm">
               <b>Dividends credited by record date:</b>{" "}
@@ -254,7 +255,7 @@ export function PortfolioPage() {
           ) : (
             <div className="scroll-thin max-h-[360px] overflow-auto">
               <table className="tbl">
-                <thead><tr><th>Date</th><th>Company</th><th>Shares</th><th>Avg cost</th><th>Sold at</th><th>Profit</th></tr></thead>
+                <thead><tr><th><T>Date</T></th><th><T>Company</T></th><th><T>Shares</T></th><th><T>Avg cost</T></th><th><T>Sold at</T></th><th><T>Profit</T></th></tr></thead>
                 <tbody>
                   {[...p.closed].reverse().map((c: any) => (
                     <tr key={c.id}>
@@ -272,7 +273,7 @@ export function PortfolioPage() {
           )}
         </section>
         <section className="panel">
-          <div className="panel-head"><h2>Watchlist</h2></div>
+          <div className="panel-head"><SectionTitle>Watchlist</SectionTitle></div>
           {!wl?.items.length ? (
             <p className="p-4 text-sm text-muted">Star companies on the market board to follow them here.</p>
           ) : (
@@ -309,10 +310,10 @@ function OpenOrders({ orders }: { orders: any[] }) {
   }
   return (
     <section className="panel">
-      <div className="panel-head"><h2>Open orders</h2><span className="hint">Limit orders wait until the price reaches your limit; they expire at the end of their session.</span></div>
+      <div className="panel-head"><SectionTitle>Open orders</SectionTitle><span className="hint">Limit orders wait until the price reaches your limit; they expire at the end of their session.</span></div>
       <div className="scroll-thin overflow-x-auto">
         <table className="tbl">
-          <thead><tr><th>Company</th><th>Side</th><th>Shares</th><th>Limit</th><th>Session</th><th /></tr></thead>
+          <thead><tr><th><T>Company</T></th><th><T>Side</T></th><th><T>Shares</T></th><th><T>Limit</T></th><th><T>Session</T></th><th /></tr></thead>
           <tbody>
             {orders.map((o) => (
               <tr key={o.id}>
@@ -379,7 +380,7 @@ function Projection({ p }: { p: any }) {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2>Projection</h2>
+        <SectionTitle>Projection</SectionTitle>
         <Seg<string> label="Horizon" value={String(h)} onChange={(v) => { setH(Number(v)); setRows(null); }} options={["5", "20", "60"].map((x) => ({ v: x, label: `${x} sessions` }))} />
       </div>
       <div className="flex flex-col gap-4 p-4">
@@ -403,7 +404,7 @@ function Projection({ p }: { p: any }) {
           </div>
           {rows && (
             <table className="tbl mt-2">
-              <thead><tr><th>Company</th><th>Now</th><th>In {h} sessions</th><th>Change</th></tr></thead>
+              <thead><tr><th><T>Company</T></th><th><T>Now</T></th><th>In {h} sessions</th><th><T>Change</T></th></tr></thead>
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.symbol}><td className="l fig font-bold">{r.symbol}</td><td className="fig">{tk(r.now, 0)}</td><td className="fig">{tk(r.next, 0)}</td><td className={`fig ${tone(r.next - r.now)}`}>{pct(((r.next - r.now) / r.now) * 100)}</td></tr>

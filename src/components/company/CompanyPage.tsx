@@ -16,6 +16,7 @@ import { TradeTicket } from "./TradeTicket";
 import { RecordTable, Shareholding, EpsChart } from "./Fundamentals";
 import type { ChartHandle } from "../Chart";
 import { n2, n0, pct, tone, mn, short, date as fdate, dateTime, tk } from "@/lib/shared/format";
+import { SectionTitle, T } from "../Tip";
 
 type Tab = "chart" | "analysis" | "forecast" | "calc" | "fundamentals" | "news" | "mine";
 
@@ -334,7 +335,7 @@ function RangeBox({ label, lo, hi, at, accent }: { label: string; lo?: number | 
   const posn = lo != null && hi != null && at != null && hi > lo ? Math.max(0, Math.min(100, ((at - lo) / (hi - lo)) * 100)) : null;
   return (
     <div className="panel px-3 py-2.5">
-      <div className="stat-label">{label}</div>
+      <div className="stat-label"><T>{label}</T></div>
       <div className="relative my-2 h-1.5 rounded-full bg-surface-2">
         <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${posn ?? 0}%`, background: accent ? "var(--accent)" : "var(--line-strong)" }} />
         {posn != null && <div className="absolute -top-1 h-3.5 w-1 rounded bg-ink" style={{ left: `calc(${posn}% - 2px)` }} />}
@@ -367,13 +368,13 @@ function Fundamentals({ c, d, peers, price, onRefresh, actions, admin, onActions
     <div className="grid gap-4 lg:grid-cols-3">
       <section className="panel lg:col-span-2">
         <div className="panel-head">
-          <h2>Company facts</h2>
+          <SectionTitle>Company facts</SectionTitle>
           <button className="btn btn-sm" onClick={onRefresh}><Icon name="refresh" size={15} />Refresh from DSE</button>
         </div>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 p-4 sm:grid-cols-4">
           {facts.map(([k, v]) => (
             <div key={k}>
-              <dt className="stat-label">{k}</dt>
+              <dt className="stat-label"><T>{k}</T></dt>
               <dd className="fig font-semibold">{k === "Website" && v !== "—" ? <a className="underline decoration-accent" href={`https://${v}`} target="_blank" rel="noreferrer">{v}</a> : v}</dd>
             </div>
           ))}
@@ -381,25 +382,25 @@ function Fundamentals({ c, d, peers, price, onRefresh, actions, admin, onActions
         {c.details_updated_at && <p className="hint px-4 pb-3">Profile from DSE, fetched {fdate(c.details_updated_at)}.</p>}
       </section>
       <section className="panel">
-        <div className="panel-head"><h2>Who owns the shares</h2></div>
+        <div className="panel-head"><SectionTitle>Who owns the shares</SectionTitle></div>
         <Shareholding pattern={d.sharePattern} />
       </section>
       <section className="panel lg:col-span-2">
-        <div className="panel-head"><h2>Earnings per share by year</h2></div>
+        <div className="panel-head"><SectionTitle>Earnings per share by year</SectionTitle></div>
         <div className="p-2"><EpsChart rows={d.multiYearFinancials} /></div>
         <RecordTable rows={d.multiYearFinancials} />
       </section>
       <section className="panel">
-        <div className="panel-head"><h2>Dividend history</h2></div>
+        <div className="panel-head"><SectionTitle>Dividend history</SectionTitle></div>
         <RecordTable rows={d.dividendHistory} max={12} />
       </section>
       <Dividends symbol={c.symbol} items={actions} admin={admin} onChange={onActions} faceValue={c.face_value} />
       <section className="panel lg:col-span-3">
-        <div className="panel-head"><h2>Peers in {c.industry || "the same industry"}</h2></div>
+        <div className="panel-head"><SectionTitle>Peers in {c.industry || "the same industry"}</SectionTitle></div>
         {peers?.length ? (
           <div className="scroll-thin overflow-x-auto">
             <table className="tbl">
-              <thead><tr><th>Company</th><th>Price</th><th>Change</th><th>P/E</th><th>Market cap</th></tr></thead>
+              <thead><tr><th><T>Company</T></th><th><T>Price</T></th><th><T>Change</T></th><th><T>P/E</T></th><th><T>Market cap</T></th></tr></thead>
               <tbody>
                 {peers.map((p) => (
                   <tr key={p.symbol}>
@@ -464,7 +465,7 @@ function Mine({ symbol, trades, price }: { symbol: string; trades: any[]; price:
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="panel">
-        <div className="panel-head"><h2>Your trades in {symbol}</h2>{qty > 0 && price && <span className="fig text-sm">Holding {n0(qty)} · worth {tk(qty * price)}</span>}</div>
+        <div className="panel-head"><SectionTitle>Your trades in {symbol}</SectionTitle>{qty > 0 && price && <span className="fig text-sm">Holding {n0(qty)} · worth {tk(qty * price)}</span>}</div>
         {!trades.length ? (
           <p className="p-4 text-sm text-muted">You have not traded {symbol} yet.</p>
         ) : (
@@ -483,7 +484,7 @@ function Mine({ symbol, trades, price }: { symbol: string; trades: any[]; price:
         )}
       </section>
       <section className="panel">
-        <div className="panel-head"><h2>Research notes</h2></div>
+        <div className="panel-head"><SectionTitle>Research notes</SectionTitle></div>
         <div className="flex flex-col gap-2 border-b border-line p-4">
           <input className="input" placeholder="Note title, e.g. Q3 results look strong" value={title} onChange={(e) => setTitle(e.target.value)} />
           <textarea className="textarea" rows={3} placeholder="What did you find?" value={body} onChange={(e) => setBody(e.target.value)} />
@@ -597,13 +598,13 @@ function Dividends({ symbol, items, admin, onChange, faceValue }: { symbol: stri
   return (
     <section className="panel lg:col-span-3">
       <div className="panel-head flex-wrap">
-        <h2>Dividends by record date</h2>
+        <SectionTitle>Dividends by record date</SectionTitle>
         <span className="hint">Credited to anyone holding settled shares on the record date; nothing if sold before it.</span>
       </div>
       {items.length ? (
         <div className="scroll-thin overflow-x-auto">
           <table className="tbl">
-            <thead><tr><th>Record date</th><th>Cash per share</th><th>Stock (bonus)</th><th className="l">Source</th><th className="l">Note</th><th /></tr></thead>
+            <thead><tr><th><T>Record date</T></th><th><T>Cash per share</T></th><th><T>Stock (bonus)</T></th><th className="l"><T>Source</T></th><th className="l"><T>Note</T></th><th /></tr></thead>
             <tbody>
               {items.map((a) => (
                 <tr key={a.id}>

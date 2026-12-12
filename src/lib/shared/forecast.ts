@@ -8,6 +8,7 @@ export interface ForecastOut {
   values: number[];
   lo: number[];
   hi: number[];
+  fitted?: number[]; // the model's one-step-ahead fit over the training data (smoothing models)
 }
 
 export interface ModelDef {
@@ -40,27 +41,53 @@ function diffStd(y: number[]) {
 function sesFit(y: number[], a: number) {
   let level = y[0],
     sse = 0;
+  const fitted = [y[0]];
   for (let i = 1; i < y.length; i++) {
+    fitted.push(level);
     const e = y[i] - level;
     sse += e * e;
     level = level + a * e;
   }
-  return { level, sse };
+  return { level, sse, fitted };
+}
+
+/** Additive Holt-Winters with a damped trend and a season of `m` sessions (5 = one DSE week). */
+function hwFit(y: number[], a: number, b: number, g: number, phi: number, m: number) {
+  const n0 = Math.min(y.length, m * 2);
+  const base = y.slice(0, m).reduce((p, q) => p + q, 0) / m;
+  const season = y.slice(0, m).map((v) => v - base);
+  let level = base,
+    trend = n0 >= 2 * m ? (y.slice(m, 2 * m).reduce((p, q) => p + q, 0) / m - base) / m : 0,
+    sse = 0;
+  const fitted: number[] = [];
+  for (let i = 0; i < y.length; i++) {
+    const s = season[i % m];
+    const f = level + phi * trend + s;
+    fitted.push(f);
+    if (i >= m) sse += (y[i] - f) ** 2;
+    const nl = a * (y[i] - s) + (1 - a) * (level + phi * trend);
+    trend = b * (nl - level) + (1 - b) * phi * trend;
+    season[i % m] = g * (y[i] - nl) + (1 - g) * s;
+    level = nl;
+  }
+  return { level, trend, season, sse, fitted, n: y.length };
 }
 
 function holtFit(y: number[], a: number, b: number, phi: number) {
   let level = y[0],
     trend = y.length > 1 ? y[1] - y[0] : 0,
     sse = 0;
+  const fitted = [y[0]];
   for (let i = 1; i < y.length; i++) {
     const f = level + phi * trend;
+    fitted.push(f);
     const e = y[i] - f;
     sse += e * e;
     const nl = f + a * e;
     trend = b * (nl - level) + (1 - b) * phi * trend;
     level = nl;
   }
-  return { level, trend, sse };
+  return { level, trend, sse, fitted };
 }
 
 /* -------- regression helpers -------- */
@@ -158,17 +185,38 @@ export const MODELS: ModelDef[] = [
   },
   {
     id: "ses",
-    name: "Exponential smoothing",
+    name: "Simple exponential smoothing",
     family: "smoothing",
-    about: "Weights recent prices more heavily. The smoothing factor is picked automatically to fit the history best.",
+    about:
+      "Weights recent prices more heavily to estimate today's underlying price level, with the smoothing factor fitted to the history. It has no trend or pattern, so its forecast is a flat line at that level by design: it means “the best guess for every future day is the smoothed current price”. The dashed fit on the chart shows it tracking the past. For a forecast that slopes or wiggles, use Theta, Holt or Holt-Winters.",
     params: [],
     run: (y, h) => {
-      let best = { a: 0.5, sse: Infinity, level: y[y.length - 1] };
+      let best = { a: 0.5, sse: Infinity, level: y[y.length - 1], fitted: [] as number[] };
       for (let a = 0.05; a <= 1.0001; a += 0.05) {
         const f = sesFit(y, a);
-        if (f.sse < best.sse) best = { a, sse: f.sse, level: f.level };
+        if (f.sse < best.sse) best = { a, sse: f.sse, level: f.level, fitted: f.fitted };
       }
-      return band(new Array(h).fill(best.level), Math.sqrt(best.sse / Math.max(1, y.length - 1)));
+      return { ...band(new Array(h).fill(best.level), Math.sqrt(best.sse / Math.max(1, y.length - 1))), fitted: best.fitted };
+    },
+  },
+  {
+    id: "theta",
+    name: "Theta method",
+    family: "smoothing",
+    about:
+      "Exponential smoothing plus half of the long-run trend (the method that won the M3 forecasting competition). Smoothing captures the current level; the trend line gives the direction.",
+    params: [{ key: "window", label: "Trend from last N sessions", min: 30, max: 750, step: 10, default: 250 }],
+    run: (y, h, p) => {
+      const w = y.slice(-Math.min(p.window ?? 250, y.length));
+      let best = { a: 0.5, sse: Infinity, level: w[w.length - 1], fitted: [] as number[] };
+      for (let a = 0.05; a <= 1.0001; a += 0.05) {
+        const f = sesFit(w, a);
+        if (f.sse < best.sse) best = { a, sse: f.sse, level: f.level, fitted: f.fitted };
+      }
+      const { slope } = linearTrend(w);
+      const vals = Array.from({ length: h }, (_, k) => Math.max(0, best.level + (slope / 2) * (k + 1 / best.a)));
+      const pad = new Array(y.length - w.length).fill(NaN);
+      return { ...band(vals, Math.sqrt(best.sse / Math.max(1, w.length - 1))), fitted: [...pad, ...best.fitted] };
     },
   },
   {
@@ -179,7 +227,7 @@ export const MODELS: ModelDef[] = [
     params: [{ key: "phi", label: "Trend damping (0.8 to 1)", min: 0.8, max: 1, step: 0.01, default: 0.95 }],
     run: (y, h, p) => {
       const phi = p.phi ?? 0.95;
-      let best = { a: 0.5, b: 0.1, sse: Infinity, level: y[y.length - 1], trend: 0 };
+      let best = { a: 0.5, b: 0.1, sse: Infinity, level: y[y.length - 1], trend: 0, fitted: [] as number[] };
       for (let a = 0.1; a <= 1.0001; a += 0.1)
         for (let b = 0.02; b <= 0.5; b += 0.06) {
           const f = holtFit(y, a, b, phi);
@@ -191,7 +239,40 @@ export const MODELS: ModelDef[] = [
         damp += phi ** k;
         vals.push(Math.max(0, best.level + damp * best.trend));
       }
-      return band(vals, Math.sqrt(best.sse / Math.max(1, y.length - 1)));
+      return { ...band(vals, Math.sqrt(best.sse / Math.max(1, y.length - 1))), fitted: best.fitted };
+    },
+  },
+  {
+    id: "hw",
+    name: "Holt-Winters (weekly)",
+    family: "smoothing",
+    about:
+      "Smoothing with a fading trend and a repeating weekly pattern (DSE trades five days a week), so the forecast can rise and dip on particular weekdays. Fitted automatically; works best with a year or more of history.",
+    params: [
+      { key: "phi", label: "Trend damping (0.8 to 1)", min: 0.8, max: 1, step: 0.01, default: 0.95 },
+      { key: "window", label: "Fit on last N sessions", min: 60, max: 750, step: 10, default: 250 },
+    ],
+    run: (y, h, p) => {
+      const m = 5;
+      const w = y.slice(-Math.min(p.window ?? 250, y.length));
+      if (w.length < m * 4) return MODELS.find((x) => x.id === "holt")!.run(y, h, { phi: p.phi ?? 0.95 });
+      const phi = p.phi ?? 0.95;
+      let best: ReturnType<typeof hwFit> | null = null;
+      for (const a of [0.1, 0.3, 0.5, 0.7, 0.9])
+        for (const b of [0.01, 0.05, 0.15])
+          for (const g of [0.05, 0.15, 0.3]) {
+            const f = hwFit(w, a, b, g, phi, m);
+            if (!best || f.sse < best.sse) best = f;
+          }
+      const f = best!;
+      const vals: number[] = [];
+      let damp = 0;
+      for (let k = 1; k <= h; k++) {
+        damp += phi ** k;
+        vals.push(Math.max(0, f.level + damp * f.trend + f.season[(f.n + k - 1) % m]));
+      }
+      const pad = new Array(y.length - w.length).fill(NaN);
+      return { ...band(vals, Math.sqrt(f.sse / Math.max(1, w.length - m))), fitted: [...pad, ...f.fitted] };
     },
   },
   {
@@ -374,10 +455,10 @@ export const MODELS: ModelDef[] = [
     id: "ensemble",
     name: "Ensemble average",
     family: "combined",
-    about: "The average of Holt, linear regression, ARIMA and drift. Combining models often beats any single one.",
+    about: "The average of Holt, Theta, linear regression, ARIMA and drift. Combining models often beats any single one.",
     params: [],
     run: (y, h) => {
-      const ids = ["holt", "linreg", "ar", "drift"];
+      const ids = ["holt", "theta", "linreg", "ar", "drift"];
       const outs = ids.map((id) => {
         const m = MODELS.find((x) => x.id === id)!;
         return m.run(y, h, defaults(m));

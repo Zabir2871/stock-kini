@@ -7,6 +7,7 @@ import { Icon } from "./Icon";
 import { Empty, Seg, Skeleton, Modal } from "./ui";
 import { tk, n2, n0, date as fdate, dateTime, pct } from "@/lib/shared/format";
 import { MODELS } from "@/lib/shared/forecast";
+import { SectionTitle, T } from "./Tip";
 
 type Tab = "trades" | "orders" | "notes" | "forecasts";
 
@@ -155,7 +156,7 @@ function Orders() {
   return (
     <section className="panel scroll-thin overflow-x-auto">
       <table className="tbl">
-        <thead><tr><th>Placed</th><th>Company</th><th>Side</th><th>Type</th><th>Shares</th><th>Limit</th><th>Filled at</th><th>Session</th><th>Status</th></tr></thead>
+        <thead><tr><th><T>Placed</T></th><th><T>Company</T></th><th><T>Side</T></th><th><T>Type</T></th><th><T>Shares</T></th><th><T>Limit</T></th><th><T>Filled at</T></th><th><T>Session</T></th><th><T>Status</T></th></tr></thead>
         <tbody>
           {data.orders.map((o) => (
             <tr key={o.id} title={o.status_note || ""}>
@@ -199,7 +200,7 @@ function Notes() {
   return (
     <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
       <section className="panel h-fit">
-        <div className="panel-head"><h2>New note</h2></div>
+        <div className="panel-head"><SectionTitle>New note</SectionTitle></div>
         <div className="flex flex-col gap-2 p-4">
           <input className="input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
           <input className="input fig" placeholder="Trading code (optional)" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} />
@@ -232,7 +233,7 @@ function Forecasts() {
   return (
     <section className="panel scroll-thin overflow-x-auto">
       <table className="tbl">
-        <thead><tr><th>Made on</th><th>Company</th><th>Model</th><th>Horizon</th><th>Predicted end</th><th>Days checked</th><th>Avg error</th></tr></thead>
+        <thead><tr><th><T>Made on</T></th><th><T>Company</T></th><th><T>Model</T></th><th><T>Horizon</T></th><th><T>Predicted end</T></th><th><T>Days checked</T></th><th><T>Avg error</T></th></tr></thead>
         <tbody>
           {data.forecasts.map((f) => {
             const act = new Map((f.actual || []).map((a: any) => [a.date, a.close]));

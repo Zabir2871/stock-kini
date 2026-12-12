@@ -14,11 +14,38 @@ export interface ReportData {
   rules: { commissionPct: number; settlementDays: Record<string, number>; circuitTiers: { upTo: number | null; pct: number }[]; riskFreePct: number };
 }
 
+export interface ReportChart {
+  title: string;
+  png: string;
+  /** natural pixel size of the image, used to keep the chart's shape in the files */
+  w: number;
+  h: number;
+  note?: string;
+}
+
 export interface ReportImages {
   equity?: string | null;
   vsDsex?: string | null;
   allocation?: string | null;
+  /** Charts chosen on the Reports page, in the chosen order. When given, they replace the three fixed images. */
+  charts?: ReportChart[];
+  /** Which text sections to include (missing key = included). */
+  sections?: Record<string, boolean>;
+  /** Report title chosen by the student. */
+  title?: string;
 }
+
+/** Charts to place: the chosen list, or the three classic ones. */
+function chartsOf(img: ReportImages): ReportChart[] {
+  if (img.charts) return img.charts;
+  const out: ReportChart[] = [];
+  if (img.equity) out.push({ title: "Value of the account over time", png: img.equity, w: 1000, h: 420 });
+  if (img.vsDsex) out.push({ title: "Return compared with DSEX", png: img.vsDsex, w: 1000, h: 380 });
+  if (img.allocation) out.push({ title: "Allocation at the end", png: img.allocation, w: 1000, h: 380 });
+  return out;
+}
+const want = (img: ReportImages, k: string) => img.sections?.[k] !== false;
+const titleOf = (img: ReportImages) => (img.title || "").trim() || "Stock Kini - Portfolio report";
 
 // PDF fonts do not contain the Taka sign; "Tk" is used in files, "৳" on screen.
 const tkf = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "-" : `${v < 0 ? "-" : ""}Tk ${new Intl.NumberFormat("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }).format(Math.abs(v))}`);
@@ -102,7 +129,7 @@ export async function exportPdf(d: ReportData, img: ReportImages) {
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
   doc.setFontSize(24);
-  doc.text("Stock Kini - Portfolio report", 40, 52);
+  doc.text(titleOf(img).replace(/\u2212/g, "-").replace(/৳/g, "Tk ").slice(0, 60), 40, 52);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(11);
   doc.text(`${d.user.display_name}${d.user.student_id ? ` (${d.user.student_id})` : ""}${d.user.course ? ` - ${d.user.course}` : ""}`, 40, 74);
@@ -146,20 +173,29 @@ export async function exportPdf(d: ReportData, img: ReportImages) {
     y += h + 20;
   };
 
-  h2("Summary");
-  table(["Measure", "Value"], summaryRows(d), { columnStyles: { 1: { halign: "right" } } });
-  h2("Value of the account over time");
-  image(img.equity, 210);
-  h2("Return compared with DSEX");
-  image(img.vsDsex, 190);
-  h2("Holdings at the end");
-  table(
-    ["Company", "Shares", "Avg cost", "Price", "Value", "Profit/loss", "Weight"],
-    d.portfolio.holdings.filter((h: any) => h.qty > 0).map((h: any) => [`${h.symbol}${h.name ? `\n${h.name}` : ""}`, n0(h.qty), n2(h.avgCost), n2(h.price), tkf(h.value, 0), `${tkf(h.unrealized, 0)} (${pct(h.unrealizedPct)})`, `${h.weight.toFixed(1)}%`]),
-    { columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" } } }
-  );
-  image(img.allocation, 190);
+  if (want(img, "summary")) {
+    h2("Summary");
+    table(["Measure", "Value"], summaryRows(d), { columnStyles: { 1: { halign: "right" } } });
+  }
+  for (const c of chartsOf(img)) {
+    const h = Math.min(330, ((W - 80) * c.h) / c.w);
+    if (y + h + 20 > 800) {
+      doc.addPage();
+      y = 50;
+    }
+    h2(clean(c.title));
+    image(c.png, h);
+  }
+  if (want(img, "holdings")) {
+    h2("Holdings at the end");
+    table(
+      ["Company", "Shares", "Avg cost", "Price", "Value", "Profit/loss", "Weight"],
+      d.portfolio.holdings.filter((h: any) => h.qty > 0).map((h: any) => [`${h.symbol}${h.name ? `\n${h.name}` : ""}`, n0(h.qty), n2(h.avgCost), n2(h.price), tkf(h.value, 0), `${tkf(h.unrealized, 0)} (${pct(h.unrealizedPct)})`, `${h.weight.toFixed(1)}%`]),
+      { columnStyles: { 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" }, 4: { halign: "right" }, 5: { halign: "right" }, 6: { halign: "right" } } }
+    );
+  }
 
+  if (want(img, "transactions")) {
   doc.addPage();
   y = 50;
   h2("Every transaction and the reasoning behind it");
@@ -168,18 +204,20 @@ export async function exportPdf(d: ReportData, img: ReportImages) {
     txRows(d).map((r) => [fdate(r.date), `${r.type}${r.how ? `\n${r.how}` : ""}`, r.symbol, r.qty == null ? "" : n0(r.qty), r.price == null ? "" : n2(r.price), tkf(r.cash), [r.reasoning, r.tags && `Tags: ${r.tags}`, r.context && `At the time: ${r.context}`].filter(Boolean).join("\n")]),
     { columnStyles: { 0: { cellWidth: 50 }, 1: { cellWidth: 50 }, 2: { cellWidth: 64 }, 3: { halign: "right", cellWidth: 40 }, 4: { halign: "right", cellWidth: 42 }, 5: { halign: "right", cellWidth: 66 }, 6: { cellWidth: "auto" } } }
   );
-  if (d.portfolio.closed.length) {
+  }
+  if (want(img, "closed") && d.portfolio.closed.length) {
     h2("Closed trades (average cost method)");
     table(["Date", "Company", "Shares", "Avg cost", "Sold at", "Profit/loss"], d.portfolio.closed.map((c: any) => [fdate(c.date), c.symbol, n0(c.qty), n2(c.avgCost), n2(c.price), `${tkf(c.pnl, 0)} (${pct(c.pnlPct)})`]));
   }
-  if (d.notes.length) {
+  if (want(img, "notes") && d.notes.length) {
     h2("Research notes");
     table(["Date", "Company", "Note"], d.notes.map((n) => [fdate(n.updated_at), n.symbol || "", `${n.title}\n${n.body || ""}`]), { columnStyles: { 2: { cellWidth: 330 } } });
   }
-  if (d.forecasts.length) {
+  if (want(img, "forecasts") && d.forecasts.length) {
     h2("Saved forecasts");
     table(["Made on", "Company", "Model", "Horizon", "Backtest error"], d.forecasts.map((f) => [fdate(f.base_date), f.symbol, f.model, `${f.horizon} sessions`, f.backtest?.mape ? `${f.backtest.mape.toFixed(2)}%` : "-"]));
   }
+  if (want(img, "rules")) {
   h2("Trading rules applied");
   table(
     ["Rule", "Setting"],
@@ -190,13 +228,14 @@ export async function exportPdf(d: ReportData, img: ReportImages) {
       ["Risk-free rate for Sharpe", `${d.rules.riskFreePct}% a year`],
     ]
   );
+  }
 
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i);
     doc.setFontSize(8);
     doc.setTextColor(120, 130, 136);
-    doc.text(`Stock Kini - generated ${new Date(d.generatedAt).toLocaleString("en-GB")} - page ${i} of ${pages}`, 40, doc.internal.pageSize.getHeight() - 20);
+    doc.text(`${img.title ? `${clean(img.title).slice(0, 50)} - ` : ""}Stock Kini - generated ${new Date(d.generatedAt).toLocaleString("en-GB")} - page ${i} of ${pages}`, 40, doc.internal.pageSize.getHeight() - 20);
   }
   doc.save(`${fileBase(d)}.pdf`);
 }
@@ -217,17 +256,22 @@ export async function exportXlsx(d: ReportData, img: ReportImages) {
   const s = wb.addWorksheet("Summary");
   s.columns = [{ header: "Measure", key: "k", width: 38 }, { header: "Value", key: "v", width: 32 }];
   head(s);
+  if (img.title) s.addRow({ k: "Report", v: img.title });
   s.addRow({ k: "Student", v: `${d.user.display_name}${d.user.student_id ? ` (${d.user.student_id})` : ""}` });
   s.addRow({ k: "Course", v: d.user.course || "" });
   s.addRow({ k: "Period", v: period(d) });
   summaryRows(d).forEach(([k, v]) => s.addRow({ k, v }));
   let row = s.rowCount + 2;
-  for (const [name, data] of [["Account value", img.equity], ["Versus DSEX", img.vsDsex], ["Allocation", img.allocation]] as const) {
-    if (!data) continue;
-    const id = wb.addImage({ base64: data, extension: "png" });
-    s.getCell(`A${row}`).value = name;
-    s.addImage(id, { tl: { col: 0, row }, ext: { width: 720, height: 300 } });
-    row += 17;
+  const charts = chartsOf(img);
+  const cs = charts.length > 3 ? wb.addWorksheet("Charts") : s;
+  if (cs !== s) row = 1;
+  for (const c of charts) {
+    const id = wb.addImage({ base64: c.png, extension: "png" });
+    cs.getCell(`A${row}`).value = c.title;
+    cs.getCell(`A${row}`).font = { bold: true, size: 12 };
+    const hpx = Math.round((720 * c.h) / c.w);
+    cs.addImage(id, { tl: { col: 0, row }, ext: { width: 720, height: hpx } });
+    row += Math.ceil(hpx / 20) + 3;
   }
 
   const h = wb.addWorksheet("Holdings");
@@ -297,34 +341,32 @@ export async function exportDocx(d: ReportData, img: ReportImages) {
       width: { size: 100, type: WidthType.PERCENTAGE },
       rows: [new TableRow({ tableHeader: true, children: head.map((h) => cell(h, true)) }), ...rows.map((r) => new TableRow({ children: r.map((c, i) => cell(c, false, rightCols.includes(i))) }))],
     });
-  const pic = (data?: string | null) => (data ? [new Paragraph({ children: [new ImageRun({ type: "png", data: toBytes(data), transformation: { width: 600, height: 250 } })] })] : []);
+  const pic = (data?: string | null, w = 1000, h = 420) => (data ? [new Paragraph({ children: [new ImageRun({ type: "png", data: toBytes(data), transformation: { width: 600, height: Math.round((600 * h) / w) } })] })] : []);
   const H = (t: string) => new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 300, after: 120 }, children: [new TextRun({ text: t, color: "17324D" })] });
 
   const doc = new Document({
     creator: "Stock Kini",
-    title: "Portfolio report",
+    title: titleOf(img),
     styles: { default: { document: { run: { font: "Calibri", size: 21 } } } },
     sections: [
       {
         children: [
-          new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: "Stock Kini - Portfolio report", color: "17324D", bold: true })] }),
+          new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: titleOf(img), color: "17324D", bold: true })] }),
           new Paragraph({ children: [new TextRun({ text: `${d.user.display_name}${d.user.student_id ? ` (${d.user.student_id})` : ""}${d.user.course ? `, ${d.user.course}` : ""}`, bold: true })] }),
           new Paragraph({ children: [new TextRun(`Period: ${period(d)}. Dhaka Stock Exchange, real prices, practice money.`)] }),
-          H("Summary"),
-          tbl(["Measure", "Value"], summaryRows(d), [1]),
-          H("Value of the account over time"),
-          ...pic(img.equity),
-          H("Return compared with DSEX"),
-          ...pic(img.vsDsex),
-          H("Holdings at the end"),
-          tbl(["Company", "Shares", "Avg cost", "Price", "Value", "Profit/loss"], d.portfolio.holdings.filter((h: any) => h.qty > 0).map((h: any) => [h.symbol, n0(h.qty), n2(h.avgCost), n2(h.price), tkf(h.value, 0), `${tkf(h.unrealized, 0)} (${pct(h.unrealizedPct)})`]), [1, 2, 3, 4, 5]),
-          ...pic(img.allocation),
-          H("Every transaction and the reasoning behind it"),
-          tbl(["Date", "Type", "Company", "Shares", "Price", "Cash effect", "Reasoning"], txRows(d).map((r) => [fdate(r.date), r.type + (r.how ? ` (${r.how})` : ""), r.symbol, r.qty == null ? "" : n0(r.qty), r.price == null ? "" : n2(r.price), tkf(r.cash), [r.reasoning, r.context && `At the time: ${r.context}`].filter(Boolean).join("\n")]), [3, 4, 5]),
-          ...(d.portfolio.closed.length ? [H("Closed trades"), tbl(["Date", "Company", "Shares", "Avg cost", "Sold at", "Profit/loss"], d.portfolio.closed.map((c: any) => [fdate(c.date), c.symbol, n0(c.qty), n2(c.avgCost), n2(c.price), `${tkf(c.pnl, 0)} (${pct(c.pnlPct)})`]), [2, 3, 4, 5])] : []),
-          ...(d.notes.length ? [H("Research notes"), ...d.notes.flatMap((n) => [new Paragraph({ children: [new TextRun({ text: `${n.title}${n.symbol ? ` (${n.symbol})` : ""}`, bold: true })] }), new Paragraph({ children: [new TextRun(n.body || "")] })])] : []),
-          H("Trading rules applied"),
-          new Paragraph({ children: [new TextRun(`Commission ${d.rules.commissionPct}% per side. Settlement: ${Object.entries(d.rules.settlementDays).filter(([k]) => k !== "default").map(([k, v]) => `${k} T+${v}`).join(", ")}. Circuit breaker: ${d.rules.circuitTiers.map((t) => `${t.upTo == null ? "above" : `up to Tk ${t.upTo}`} ${t.pct}%`).join("; ")}.`)] }),
+          ...(want(img, "summary") ? [H("Summary"), tbl(["Measure", "Value"], summaryRows(d), [1])] : []),
+          ...chartsOf(img).flatMap((c) => [H(c.title), ...pic(c.png, c.w, c.h)]),
+          ...(want(img, "holdings")
+            ? [H("Holdings at the end"), tbl(["Company", "Shares", "Avg cost", "Price", "Value", "Profit/loss"], d.portfolio.holdings.filter((h: any) => h.qty > 0).map((h: any) => [h.symbol, n0(h.qty), n2(h.avgCost), n2(h.price), tkf(h.value, 0), `${tkf(h.unrealized, 0)} (${pct(h.unrealizedPct)})`]), [1, 2, 3, 4, 5])]
+            : []),
+          ...(want(img, "transactions")
+            ? [H("Every transaction and the reasoning behind it"), tbl(["Date", "Type", "Company", "Shares", "Price", "Cash effect", "Reasoning"], txRows(d).map((r) => [fdate(r.date), r.type + (r.how ? ` (${r.how})` : ""), r.symbol, r.qty == null ? "" : n0(r.qty), r.price == null ? "" : n2(r.price), tkf(r.cash), [r.reasoning, r.context && `At the time: ${r.context}`].filter(Boolean).join("\n")]), [3, 4, 5])]
+            : []),
+          ...(want(img, "closed") && d.portfolio.closed.length ? [H("Closed trades"), tbl(["Date", "Company", "Shares", "Avg cost", "Sold at", "Profit/loss"], d.portfolio.closed.map((c: any) => [fdate(c.date), c.symbol, n0(c.qty), n2(c.avgCost), n2(c.price), `${tkf(c.pnl, 0)} (${pct(c.pnlPct)})`]), [2, 3, 4, 5])] : []),
+          ...(want(img, "notes") && d.notes.length ? [H("Research notes"), ...d.notes.flatMap((n) => [new Paragraph({ children: [new TextRun({ text: `${n.title}${n.symbol ? ` (${n.symbol})` : ""}`, bold: true })] }), new Paragraph({ children: [new TextRun(n.body || "")] })])] : []),
+          ...(want(img, "forecasts") && d.forecasts.length ? [H("Saved forecasts"), tbl(["Made on", "Company", "Model", "Horizon", "Backtest error"], d.forecasts.map((f) => [fdate(f.base_date), f.symbol, f.model, `${f.horizon} sessions`, f.backtest?.mape ? `${f.backtest.mape.toFixed(2)}%` : "-"]))] : []),
+          ...(!want(img, "rules") ? [] : [H("Trading rules applied"),
+          new Paragraph({ children: [new TextRun(`Commission ${d.rules.commissionPct}% per side. Settlement: ${Object.entries(d.rules.settlementDays).filter(([k]) => k !== "default").map(([k, v]) => `${k} T+${v}`).join(", ")}. Circuit breaker: ${d.rules.circuitTiers.map((t) => `${t.upTo == null ? "above" : `up to Tk ${t.upTo}`} ${t.pct}%`).join("; ")}.`)] })]),
         ],
       },
     ],

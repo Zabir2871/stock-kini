@@ -7,10 +7,14 @@ import { mutate as globalMutate } from "swr";
 import { Icon } from "./Icon";
 import { Seg, Modal, Empty } from "./ui";
 import { CompanyLogo } from "./CompanyLogo";
+import { Avatar } from "./Avatar";
+import { AvatarPicker } from "./AvatarPicker";
 import { tk, n0, dateTime, ago, date as fdate } from "@/lib/shared/format";
 import { dhakaToday, type Rules } from "@/lib/shared/rules";
+import { SectionTitle, T } from "./Tip";
+import { DatabaseTab, CompaniesTab } from "./AdminDatabase";
 
-type Tab = "users" | "rules" | "data" | "companies" | "audit";
+type Tab = "users" | "rules" | "data" | "companies" | "database" | "audit";
 
 export function AdminPage() {
   const sp = useSearchParams();
@@ -20,7 +24,7 @@ export function AdminPage() {
     <div className="flex flex-col gap-4">
       <div>
         <h1 className="text-[2rem]">Superuser console</h1>
-        <p className="text-sm text-muted">Students, trading rules, market data and logos.</p>
+        <p className="text-sm text-muted">Students, trading rules, market data, companies and the whole database.</p>
       </div>
       <Seg<Tab>
         label="Console sections"
@@ -31,10 +35,11 @@ export function AdminPage() {
           { v: "rules", label: <><Icon name="admin" size={15} />Trading rules</> },
           { v: "data", label: <><Icon name="database" size={15} />Market data</> },
           { v: "companies", label: <><Icon name="grid" size={15} />Companies & logos</> },
+          { v: "database", label: <><Icon name="layers" size={15} />Database</> },
           { v: "audit", label: <><Icon name="history" size={15} />Activity log</> },
         ]}
       />
-      {tab === "users" ? <Users /> : tab === "rules" ? <RulesEditor /> : tab === "data" ? <DataTab /> : tab === "companies" ? <Companies /> : <Audit />}
+      {tab === "users" ? <Users /> : tab === "rules" ? <RulesEditor /> : tab === "data" ? <DataTab /> : tab === "companies" ? <CompaniesTab /> : tab === "database" ? <DatabaseTab /> : <Audit />}
     </div>
   );
 }
@@ -46,6 +51,7 @@ function Users() {
   const [create, setCreate] = useState(false);
   const [bal, setBal] = useState<any | null>(null);
   const [pwFor, setPwFor] = useState<any | null>(null);
+  const [avFor, setAvFor] = useState<any | null>(null);
   const [form, setForm] = useState({ username: "", displayName: "", password: "", startingBalance: "1000000" });
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
@@ -65,16 +71,19 @@ function Users() {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2>Accounts ({data?.users.length ?? "…"})</h2>
-        <button className="btn btn-sm btn-primary" onClick={() => setCreate(true)}><Icon name="buy" size={15} />New account</button>
+        <SectionTitle>Accounts ({data?.users.length ?? "…"})</SectionTitle>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn btn-sm" onClick={() => act(() => api("/api/admin/avatars", { method: "POST" }), "Automatic avatars given to every account that had none.")}>Give avatars to accounts without one</button>
+          <button className="btn btn-sm btn-primary" onClick={() => setCreate(true)}><Icon name="buy" size={15} />New account</button>
+        </div>
       </div>
       <div className="scroll-thin overflow-x-auto">
         <table className="tbl">
-          <thead><tr><th>User</th><th>Role</th><th>Cash</th><th>Money put in</th><th>Trades</th><th>Last sign-in</th><th className="l">Actions</th></tr></thead>
+          <thead><tr><th><T>User</T></th><th><T>Role</T></th><th><T>Cash</T></th><th><T>Money put in</T></th><th><T>Trades</T></th><th><T>Last sign-in</T></th><th className="l"><T>Actions</T></th></tr></thead>
           <tbody>
             {(data?.users || []).map((u) => (
               <tr key={u.id} className={u.disabled ? "opacity-50" : ""}>
-                <td className="l"><b>{u.display_name}</b><span className="block text-xs text-muted">@{u.username}{u.student_id ? ` · ${u.student_id}` : ""}{u.course ? ` · ${u.course}` : ""}</span></td>
+                <td className="l"><span className="flex items-center gap-2.5"><button onClick={() => setAvFor(u)} title="Change avatar"><Avatar spec={u.avatar} name={u.display_name} size={34} /></button><span><b>{u.display_name}</b><span className="block text-xs text-muted">@{u.username}{u.student_id ? ` · ${u.student_id}` : ""}{u.course ? ` · ${u.course}` : ""}</span></span></span></td>
                 <td>{u.role === "admin" ? <span className="chip chip-accent">superuser</span> : "student"}</td>
                 <td className="fig">{tk(u.cash, 0)}</td>
                 <td className="fig">{tk(u.contributions, 0)}</td>
@@ -96,6 +105,19 @@ function Users() {
           </tbody>
         </table>
       </div>
+
+      <Modal open={!!avFor} onClose={() => setAvFor(null)} title={`Avatar for ${avFor?.display_name}`}>
+        {avFor && (
+          <AvatarPicker
+            name={avFor.display_name}
+            value={avFor.avatar}
+            onSave={async (v) => {
+              await act(() => api(`/api/admin/users/${avFor.id}`, { method: "PATCH", body: { avatar: v } }), "Avatar saved.");
+              setAvFor({ ...avFor, avatar: v });
+            }}
+          />
+        )}
+      </Modal>
 
       <Modal open={create} onClose={() => setCreate(false)} title="New account">
         <div className="flex flex-col gap-3">
@@ -169,7 +191,7 @@ function RulesEditor() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="panel">
-        <div className="panel-head"><h2>Session</h2></div>
+        <div className="panel-head"><SectionTitle>Session</SectionTitle></div>
         <div className="flex flex-col gap-3 p-4">
           <div className="grid grid-cols-3 gap-3">
             <div><label className="label">Opens</label><input className="input fig" value={r.sessionOpen} onChange={(e) => set("sessionOpen", e.target.value)} /></div>
@@ -191,10 +213,10 @@ function RulesEditor() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>Circuit breaker</h2><Toggle k="enforceCircuit" label="Enforce" /></div>
+        <div className="panel-head"><SectionTitle>Circuit breaker</SectionTitle><Toggle k="enforceCircuit" label="Enforce" /></div>
         <div className="p-4">
           <table className="tbl">
-            <thead><tr><th>Previous close up to (৳)</th><th>Allowed move ±%</th><th /></tr></thead>
+            <thead><tr><th><T>Previous close up to (৳)</T></th><th><T>Allowed move ±%</T></th><th /></tr></thead>
             <tbody>
               {r.circuitTiers.map((t, i) => (
                 <tr key={i}>
@@ -214,7 +236,7 @@ function RulesEditor() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>Settlement & costs</h2><Toggle k="enforceSettlement" label="Enforce" /></div>
+        <div className="panel-head"><SectionTitle>Settlement & costs</SectionTitle><Toggle k="enforceSettlement" label="Enforce" /></div>
         <div className="flex flex-col gap-3 p-4">
           <div>
             <span className="label">Trading days before bought shares can be sold, per category</span>
@@ -234,7 +256,7 @@ function RulesEditor() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>Course limits</h2></div>
+        <div className="panel-head"><SectionTitle>Course limits</SectionTitle></div>
         <div className="flex flex-col gap-3 p-4">
           <div className="grid grid-cols-2 gap-3">
             <div><label className="label">Orders per company per day</label><input className="input fig" placeholder="no limit" value={r.maxOrdersPerSymbolPerDay ?? ""} onChange={(e) => set("maxOrdersPerSymbolPerDay", numOrNull(e.target.value))} /></div>
@@ -370,7 +392,7 @@ function DataTab() {
         break;
       }
     }
-    if (failed && !done) log.unshift("No profile could be loaded. Check the first error above; try “Fill industries” and “Load P/E” which use other DSE pages.");
+    if (failed && !done) log.unshift("No profile could be loaded. Check the first error above; try “Load full company list from DSE” and “Load P/E” which use other DSE pages.");
     setJob((j) => (j ? { ...j, log: [...log] } : j));
     finish(label);
   }
@@ -445,13 +467,13 @@ function DataTab() {
             ["Accounts", n0(c?.users)],
             ["Database size", c?.db_size || "—"],
           ].map(([k, v]) => (
-            <div key={k}><div className="stat-label">{k}</div><div className="fig font-semibold">{v}</div></div>
+            <div key={k}><div className="stat-label"><T>{k}</T></div><div className="fig font-semibold">{v}</div></div>
           ))}
         </div>
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>Load and refresh</h2></div>
+        <div className="panel-head"><SectionTitle>Load and refresh</SectionTitle></div>
         <div className="flex flex-col gap-4 p-4">
           <div>
             <p className="font-bold">1. Price history</p>
@@ -464,10 +486,10 @@ function DataTab() {
           </div>
           <div>
             <p className="font-bold">2. Company data</p>
-            <p className="hint mb-2">Profiles (names, categories, capital, NAV, websites for logos) come from each company's DSE page, with DSE's old site as a fallback. Industries and P/E each load from a single DSE page, so they work even when profile pages are blocked.</p>
+            <p className="hint mb-2">Profiles (names, categories, capital, NAV, websites for logos) come from each company's DSE page, with DSE's old site as a fallback. The full company list (with industries) and P/E each load from a single DSE page, so they work even when profile pages are blocked.</p>
             <div className="flex flex-wrap gap-2">
               <button className="btn" disabled={running} onClick={profiles}><Icon name="grid" size={16} />Load company profiles</button>
-              <button className="btn" disabled={running} onClick={() => one("Industries", { job: "industries" })}>Fill industries</button>
+              <button className="btn" disabled={running} onClick={() => one("Company list", { job: "companyList" })} title="Reads DSE's list of every listed security (about 630) with its sector, category, board and P/E. Fixes wrong industries and adds companies that did not trade.">Load full company list from DSE</button>
               <button className="btn" disabled={running} onClick={() => one("P/E", { job: "pe" })}>Load P/E for all</button>
               <button className="btn" disabled={running} onClick={() => one("Index members", { job: "members" })}>Update index members</button>
             </div>
@@ -528,7 +550,7 @@ function DataTab() {
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>DSE connection</h2></div>
+        <div className="panel-head"><SectionTitle>DSE connection</SectionTitle></div>
         <div className="p-4">
           {data?.sources && Object.keys(data.sources).length ? (
             <ul className="flex flex-col gap-2 text-sm">
@@ -559,10 +581,10 @@ function DataTab() {
       </section>
 
       <section className="panel lg:col-span-2">
-        <div className="panel-head"><h2>Sync log</h2></div>
+        <div className="panel-head"><SectionTitle>Sync log</SectionTitle></div>
         <div className="scroll-thin max-h-80 overflow-auto">
           <table className="tbl">
-            <thead><tr><th>When</th><th>Job</th><th>Result</th><th className="l">Message</th></tr></thead>
+            <thead><tr><th><T>When</T></th><th><T>Job</T></th><th><T>Result</T></th><th className="l"><T>Message</T></th></tr></thead>
             <tbody>{(data?.log || []).map((l: any) => <tr key={l.id}><td className="l fig">{dateTime(l.started_at)}</td><td>{l.job}</td><td className={l.ok ? "up" : "down"}>{l.ok ? "ok" : "failed"}</td><td className="l whitespace-normal text-sm">{l.message}</td></tr>)}</tbody>
           </table>
         </div>
@@ -572,76 +594,12 @@ function DataTab() {
 }
 
 /* ---------------- companies & logos ---------------- */
-function Companies() {
-  const { data: live } = useLive();
-  const [q, setQ] = useState("");
-  const [edit, setEdit] = useState<any | null>(null);
-  const [f, setF] = useState({ logoOverride: "", name: "", industry: "", category: "", website: "" });
-  const rows = (live?.board || []).filter((r) => !q || r.symbol.toLowerCase().includes(q.toLowerCase()) || (r.name || "").toLowerCase().includes(q.toLowerCase())).slice(0, 80);
-  useEffect(() => {
-    if (edit) setF({ logoOverride: edit.logo || "", name: edit.name || "", industry: edit.industry || "", category: edit.category || "", website: edit.website || "" });
-  }, [edit]);
-  async function save() {
-    try {
-      await api(`/api/admin/company/${encodeURIComponent(edit.symbol)}`, { method: "PATCH", body: { logoOverride: f.logoOverride || null, name: f.name || undefined, industry: f.industry || undefined, category: f.category || undefined, website: f.website || undefined } });
-      toast("Company updated.");
-      setEdit(null);
-      globalMutate((k) => typeof k === "string" && k.startsWith("/api/market"));
-    } catch (e) {
-      toast((e as Error).message, "error");
-    }
-  }
-  async function upload(file?: File) {
-    if (!file) return;
-    if (file.size > 250_000) return toast("Logo files must be under 250 KB.", "error");
-    const r = new FileReader();
-    r.onload = () => setF((x) => ({ ...x, logoOverride: String(r.result) }));
-    r.readAsDataURL(file);
-  }
-  return (
-    <section className="panel">
-      <div className="panel-head">
-        <h2>Companies</h2>
-        <input className="input max-w-xs" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
-      <p className="hint px-4 pt-3">Logos come from DSE's profile or the company website's icon. Where neither works, upload the official logo here or paste its URL.</p>
-      {!rows.length ? <Empty title="No companies loaded" /> : (
-        <div className="grid gap-2 p-4 sm:grid-cols-2 xl:grid-cols-4">
-          {rows.map((r) => (
-            <button key={r.symbol} onClick={() => setEdit(r)} className="panel flex items-center gap-3 p-2.5 text-left hover:border-accent">
-              <CompanyLogo symbol={r.symbol} logo={r.logo} website={r.website} size={34} />
-              <span className="min-w-0"><span className="fig block font-bold">{r.symbol}</span><span className="block truncate text-xs text-muted">{r.name || "No profile yet"}</span></span>
-            </button>
-          ))}
-        </div>
-      )}
-      <Modal open={!!edit} onClose={() => setEdit(null)} title={`Edit ${edit?.symbol}`}>
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-3">
-            {edit && <CompanyLogo key={f.logoOverride} symbol={edit.symbol} logo={f.logoOverride || null} website={f.website} size={56} />}
-            <label className="btn cursor-pointer"><Icon name="upload" size={15} />Upload logo<input type="file" accept="image/*" className="sr-only" onChange={(e) => upload(e.target.files?.[0])} /></label>
-            {f.logoOverride && <button className="btn btn-ghost" onClick={() => setF({ ...f, logoOverride: "" })}>Remove</button>}
-          </div>
-          <div><label className="label">Logo URL</label><input className="input" value={f.logoOverride.startsWith("data:") ? "(uploaded image)" : f.logoOverride} onChange={(e) => setF({ ...f, logoOverride: e.target.value })} /></div>
-          <div><label className="label">Website (domain)</label><input className="input" value={f.website} onChange={(e) => setF({ ...f, website: e.target.value })} placeholder="example.com.bd" /></div>
-          <div><label className="label">Company name</label><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-          <div className="grid grid-cols-[1fr_90px] gap-3">
-            <div><label className="label">Industry</label><input className="input" value={f.industry} onChange={(e) => setF({ ...f, industry: e.target.value })} /></div>
-            <div><label className="label">Category</label><input className="input fig" maxLength={1} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value.toUpperCase() })} /></div>
-          </div>
-          <button className="btn btn-primary" onClick={save}>Save</button>
-        </div>
-      </Modal>
-    </section>
-  );
-}
-
 function Audit() {
   const { data } = useApi<any>("/api/admin/status");
   return (
     <section className="panel scroll-thin overflow-x-auto">
       <table className="tbl">
-        <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Account</th><th className="l">Details</th></tr></thead>
+        <thead><tr><th><T>When</T></th><th><T>Who</T></th><th><T>Action</T></th><th><T>Account</T></th><th className="l"><T>Details</T></th></tr></thead>
         <tbody>{(data?.audit || []).map((a: any) => <tr key={a.id}><td className="l fig">{dateTime(a.created_at)}</td><td>{a.actor || "—"}</td><td>{a.action}</td><td>{a.target || "—"}</td><td className="l max-w-md truncate text-xs text-muted">{a.details ? JSON.stringify(a.details) : ""}</td></tr>)}</tbody>
       </table>
     </section>

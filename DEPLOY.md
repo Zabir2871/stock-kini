@@ -19,12 +19,22 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ---
 
+## Updating an existing installation (v2 → v2.1)
+
+1. Replace the changed files in your GitHub repository (only the files in the changed-files zip; the folder structure inside it matches the project). Vercel redeploys by itself.
+2. Open the site once. The database updates itself: new columns for avatars, boards and the company list are added, and the industries that the old "Fill industries" button set wrongly (for example IDLC shown as Textile) are cleared.
+3. Sign in as the superuser, go to **Superuser → Market data** and press **Load full company list from DSE**. It reads DSE's list of all ~630 listed securities with the correct sector, category and board, so every industry is repaired and companies that did not trade today appear on the market board. (It also runs on its own once a week.)
+4. Optional: **Superuser → Users → Give avatars to accounts without one** adds a pattern avatar to everyone who signed up before v2.1. Each user can change theirs in **Account → Avatar**.
+5. If DSE's site is down or still wrong for some company, fix it in **Superuser → Companies & logos** (click the company) or import a CSV there. Industries you set by hand are never overwritten by DSE syncs.
+
+Nothing is lost: users, trades, reasoning, notes and forecasts stay as they were.
+
 ## Updating an existing installation (v1 → v2)
 
 1. Replace the changed files in your GitHub repository (see the list you were given, or upload the whole folder again).
 2. Vercel redeploys by itself after the push.
 3. Open the site once. The database updates itself: the new dividend table and columns are added, and the old setting that made reasoning mandatory is switched off (turn it back on in **Superuser → Trading rules** if your instructor wants it).
-4. In **Superuser → Market data**, press **Fill industries**, **Load P/E for all**, **Load company profiles** and **Scan announcements for dividends**.
+4. In **Superuser → Market data**, press **Load full company list from DSE** (called “Fill industries” in v2), **Load P/E for all**, **Load company profiles** and **Scan announcements for dividends**.
 
 Nothing is lost: users, trades, reasoning, notes and forecasts stay as they were.
 
@@ -85,7 +95,7 @@ Project → **Settings → Environment Variables**. Add:
 2. Go to **Superuser → Market data**:
    1. **Refresh live prices**: fills the market board with today's DSE prices.
    2. **Load price history**: pick the date range you need (for the assignment, at least from the start of the semester; one or two years makes the charts and forecasts much better) and press the button. It loads one month per request, so keep the tab open; a year takes a few minutes.
-   3. **Fill industries** and **Load P/E for all**: each reads one DSE page, so they are quick and work even if company pages are blocked.
+   3. **Load full company list from DSE** and **Load P/E for all**: each reads one DSE page, so they are quick and work even if company pages are blocked. The company list sets every company's industry, category and board, and adds companies that have not traded yet.
    4. **Load company profiles**: names, categories, capital, NAV and websites (websites are used to fetch each company's logo). It tries each company's page on dse.com.bd, then DSE's older site. Companies that fail move to the back of the queue and are retried two hours later, and the log shows DSE's exact error for each. Use **Test one company** to check a single code. **Pause**, **Resume** and **Stop** work on every long job.
    5. **Update index members**: marks which shares are in DSEX, DS30 and DSES.
    6. **Scan announcements for dividends**: reads DSE announcements for record dates and cash or stock dividends. These are credited automatically to everyone who held settled shares on the record date.
@@ -183,7 +193,13 @@ Start with `npm run dev -- -H 0.0.0.0`, find your computer's IP (`ipconfig` on W
 ## Backups
 
 * Every user can download a full backup (JSON) from **Account → Backups** or **Reports**, and import it again on any Stock Kini installation (merge or replace).
-* For the whole database, use Neon's built-in restore points, or locally `pg_dump stockkini > stockkini.sql`.
+* For the whole database, the superuser can use **Superuser → Database → Download backup (JSON)** (with or without price history) and **Restore from backup** (merge, or replace table by table; you type RESTORE to confirm). The file contains password hashes, so keep it private.
+* Neon's built-in restore points, or locally `pg_dump stockkini > stockkini.sql`, also work.
+
+### Fixing data by hand (superuser)
+
+* **Superuser → Database** lists every table. Click a row to edit it, add rows, delete rows, filter by user and download any table as CSV. When you edit a transaction (the `ledger` table), its amounts and commission are recalculated and the whole account is checked again; if the change would make cash negative or sell shares that were not held, you are warned and can choose **Save anyway**.
+* **Superuser → Companies & logos** lists all companies (not only those traded today) with filters such as *No industry* and *No profile*, and imports companies, dividends, day-end prices or index values from CSV. Demo files are in `public/templates/` and can be downloaded from that page.
 
 ## Security notes
 

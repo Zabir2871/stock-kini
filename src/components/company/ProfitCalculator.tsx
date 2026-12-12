@@ -7,6 +7,7 @@ import { MODELS, runModel, futureDates } from "@/lib/shared/forecast";
 import { calcHold } from "@/lib/shared/calc";
 import { n2, n0, tk, pct, tone, date as fdate, signed } from "@/lib/shared/format";
 import type { Bar } from "./PriceChart";
+import { SectionTitle } from "../Tip";
 
 export interface CalcAction {
   record_date: string;
@@ -116,7 +117,7 @@ export function ProfitCalculator({
   return (
     <section className="panel">
       <div className="panel-head flex-wrap">
-        <h2>Profit calculator for {symbol}</h2>
+        <SectionTitle>Profit calculator for {symbol}</SectionTitle>
         <span className="hint">Buy on one day, sell on another. Commission both ways; dividends count only if you held settled shares on the record date.</span>
       </div>
       <div className="grid gap-3 border-b border-line p-4 sm:grid-cols-2 lg:grid-cols-4">

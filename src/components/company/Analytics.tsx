@@ -4,6 +4,7 @@ import { Chart, axis, cssVar } from "../Chart";
 import { stdev, drawdown, beta } from "@/lib/shared/indicators";
 import { pct, n2, n0 } from "@/lib/shared/format";
 import type { Bar } from "./PriceChart";
+import { SectionTitle, T } from "../Tip";
 
 export function Analytics({ bars, dsex }: { bars: Bar[]; dsex: { d: string; dsex: number }[] }) {
   const a = useMemo(() => {
@@ -119,18 +120,18 @@ export function Analytics({ bars, dsex }: { bars: Bar[]; dsex: { d: string; dsex
   if (!a) return <p className="p-4 text-muted">At least 30 stored sessions are needed for these statistics.</p>;
   const Box = ({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) => (
     <section className="panel">
-      <div className="panel-head"><h2>{title}</h2>{hint && <span className="hint">{hint}</span>}</div>
+      <div className="panel-head"><SectionTitle>{title}</SectionTitle>{hint && <span className="hint">{hint}</span>}</div>
       <div className="p-2">{children}</div>
     </section>
   );
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="panel lg:col-span-2">
-        <div className="panel-head"><h2>Risk and return, last two years</h2></div>
+        <div className="panel-head"><SectionTitle>Risk and return, last two years</SectionTitle></div>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 p-4 sm:grid-cols-3 lg:grid-cols-6">
           {a.stats.map(([k, v]) => (
             <div key={k}>
-              <dt className="stat-label">{k}</dt>
+              <dt className="stat-label"><T>{k}</T></dt>
               <dd className="fig text-lg font-semibold">{v}</dd>
             </div>
           ))}

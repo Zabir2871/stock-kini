@@ -5,6 +5,7 @@ import { CompanyLogo } from "../CompanyLogo";
 import { n2, pct, mn, n0, tone } from "@/lib/shared/format";
 import { Chart, axis, cssVar } from "../Chart";
 import { useMemo } from "react";
+import { SectionTitle } from "../Tip";
 
 export function MoversTab({ board, past }: { board: BoardRow[]; past: string | null }) {
   const traded = board.filter((r) => (r.volume || 0) > 0 && (r.type || "equity") === "equity");
@@ -39,7 +40,7 @@ export function MoversTab({ board, past }: { board: BoardRow[]; past: string | n
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {lists.map((l) => (
         <section key={l.title} className="panel">
-          <div className="panel-head"><h2>{l.title}</h2></div>
+          <div className="panel-head"><SectionTitle>{l.title}</SectionTitle></div>
           <ol>
             {l.rows.map((r, i) => (
               <li key={r.symbol} className="border-b border-line last:border-0">
@@ -61,7 +62,7 @@ export function MoversTab({ board, past }: { board: BoardRow[]; past: string | n
         </section>
       ))}
       <section className="panel">
-        <div className="panel-head"><h2>How far prices moved</h2><span className="hint">number of shares per % band</span></div>
+        <div className="panel-head"><SectionTitle>How far prices moved</SectionTitle><span className="hint">number of shares per % band</span></div>
         <div className="p-2"><Chart option={dist} height={300} /></div>
       </section>
     </div>

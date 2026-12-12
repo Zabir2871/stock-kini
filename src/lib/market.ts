@@ -8,7 +8,7 @@ import {
   fetchIndexMembers,
   fetchCompanyDetails,
   fetchAllPE,
-  fetchIndustries,
+  fetchCompanyList,
   fetchNews,
   parseDividendNews,
   num,
@@ -16,7 +16,7 @@ import {
   type MarketDay,
 } from "./dse/source";
 import { mergeRules, sessionPhase, dhakaToday, type Rules } from "./shared/rules";
-import { sectorOf, instrumentType } from "./shared/sectors";
+import { sectorOf, instrumentType, normalizeIndustry } from "./shared/sectors";
 
 /* ---------------- settings ---------------- */
 
@@ -157,13 +157,13 @@ export async function refreshLive(force = false): Promise<{ refreshed: boolean; 
     await ensureReady();
     const col = (k: keyof (typeof rows)[number]) => rows.map((r) => r[k]);
     await pool().query(
-      `INSERT INTO live_quotes (symbol, ltp, open, high, low, close, ycp, change, change_pct, trades, value_mn, volume, trade_date, updated_at)
-       SELECT s, l, o, h, lo, c, y, ch, cp, t, v, vol, $13::date, now()
-       FROM unnest($1::text[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[], $9::float8[], $10::int[], $11::float8[], $12::bigint[])
-         AS x(s, l, o, h, lo, c, y, ch, cp, t, v, vol)
+      `INSERT INTO live_quotes (symbol, ltp, open, high, low, close, ycp, change, change_pct, trades, value_mn, volume, trade_date, board, updated_at)
+       SELECT s, l, o, h, lo, c, y, ch, cp, t, v, vol, $13::date, b, now()
+       FROM unnest($1::text[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[], $9::float8[], $10::int[], $11::float8[], $12::bigint[], $14::text[])
+         AS x(s, l, o, h, lo, c, y, ch, cp, t, v, vol, b)
        ON CONFLICT (symbol) DO UPDATE SET ltp = EXCLUDED.ltp, open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
          close = EXCLUDED.close, ycp = EXCLUDED.ycp, change = EXCLUDED.change, change_pct = EXCLUDED.change_pct,
-         trades = EXCLUDED.trades, value_mn = EXCLUDED.value_mn, volume = EXCLUDED.volume, trade_date = EXCLUDED.trade_date, updated_at = now()`,
+         trades = EXCLUDED.trades, value_mn = EXCLUDED.value_mn, volume = EXCLUDED.volume, trade_date = EXCLUDED.trade_date, board = EXCLUDED.board, updated_at = now()`,
       [
         col("symbol"),
         col("ltp"),
@@ -178,9 +178,15 @@ export async function refreshLive(force = false): Promise<{ refreshed: boolean; 
         col("valueMn"),
         rows.map((r) => (r.volume == null ? null : Math.round(r.volume))),
         tradeDate,
+        rows.map((r) => r.board ?? null),
       ]
     );
     await ensureCompanies(rows.map((r) => r.symbol));
+    // Once a week, refresh the full list of listed securities (names, sectors, categories) from DSE.
+    const listAt = await meta<string>("companyListAt");
+    if (!listAt || Date.now() - Date.parse(listAt.updated_at) > 7 * 86400000) {
+      await syncCompanyList().catch((e) => logSync("companyList", false, 0, (e as Error).message, started));
+    }
     const totals = {
       trades: snap.totals.trades ?? rows.reduce((a, r) => a + (r.trades || 0), 0),
       volume: snap.totals.volume ?? rows.reduce((a, r) => a + (r.volume || 0), 0),
@@ -356,7 +362,7 @@ export async function syncCompany(symbol: string): Promise<boolean> {
     await q("UPDATE companies SET details_attempted_at = now(), details_error = $2 WHERE symbol = $1", [symbol, (e as Error).message.slice(0, 500)]);
     throw e;
   }
-  const industry = d.sector ?? d.industry ?? null;
+  const industry = normalizeIndustry(d.sector ?? d.industry ?? null);
   const face = num(d.faceValue);
   const paid = num(d.paidUpCapital);
   // DSE prints capital in million Taka.
@@ -371,8 +377,12 @@ export async function syncCompany(symbol: string): Promise<boolean> {
     [symbol]
   );
   await q(
-    `UPDATE companies SET name = COALESCE($2, name), industry = COALESCE($3, industry), sector = COALESCE($4, sector), category = COALESCE($5, category),
-       instrument_type = $6, face_value = $7, market_lot = $8, paid_up_capital = $9, authorized_capital = $10, total_shares = $11,
+    `UPDATE companies SET name = COALESCE($2, name),
+       industry = CASE WHEN industry_source IN ('manual', 'dse-list') AND industry IS NOT NULL THEN industry ELSE COALESCE($3, industry) END,
+       sector = CASE WHEN industry_source IN ('manual', 'dse-list') AND industry IS NOT NULL THEN sector ELSE COALESCE($4, sector) END,
+       industry_source = CASE WHEN industry_source IN ('manual', 'dse-list') AND industry IS NOT NULL THEN industry_source WHEN $3::text IS NOT NULL THEN 'profile' ELSE industry_source END,
+       category = COALESCE($5, category),
+       instrument_type = CASE WHEN industry_source IN ('manual', 'dse-list') AND industry IS NOT NULL THEN instrument_type ELSE $6 END, face_value = $7, market_lot = $8, paid_up_capital = $9, authorized_capital = $10, total_shares = $11,
        eps = $12, nav = $13, pe = $14, dividend_yield = $15, year_end = $16, agm_date = $17, listing_year = $18,
        website = COALESCE($19, website), logo_url = COALESCE($20, logo_url), details = $21, details_updated_at = now(), details_attempted_at = now(), details_error = NULL, updated_at = now()
      WHERE symbol = $1`,
@@ -446,21 +456,35 @@ export async function syncPE() {
   return { companies: codes.length };
 }
 
-/** Industry of every listed company from DSE's industry listing (fills gaps left by profiles). */
-export async function syncIndustries() {
-  const m = await fetchIndustries();
-  const codes = [...m.keys()];
-  await ensureCompanies(codes);
-  let n = 0;
-  for (const code of codes) {
-    const ind = m.get(code)!;
-    const r = await q(
-      `UPDATE companies SET industry = $2, sector = $3, instrument_type = $4, updated_at = now() WHERE symbol = $1 AND (industry IS NULL OR industry <> $2) RETURNING symbol`,
-      [code, ind, sectorOf(ind), instrumentType(code, ind)]
+/**
+ * Every security listed on DSE with its official sector and category (dse.com.bd/companies). This is the main
+ * source for industries; an industry set by the superuser is never overwritten.
+ */
+export async function syncCompanyList() {
+  const started = new Date();
+  const { rows, via, withSector } = await fetchCompanyList();
+  await ensureCompanies(rows.map((r) => r.symbol));
+  let updated = 0;
+  for (const r of rows) {
+    const ind = normalizeIndustry(r.sector);
+    const res = await q(
+      `UPDATE companies SET
+         name = COALESCE($2, name),
+         industry = CASE WHEN industry_source = 'manual' THEN industry ELSE COALESCE($3, industry) END,
+         sector = CASE WHEN industry_source = 'manual' THEN sector ELSE COALESCE($4, sector) END,
+         industry_source = CASE WHEN industry_source = 'manual' THEN 'manual' WHEN $3::text IS NOT NULL THEN 'dse-list' ELSE industry_source END,
+         instrument_type = CASE WHEN industry_source = 'manual' THEN instrument_type WHEN $3::text IS NOT NULL THEN $5 ELSE instrument_type END,
+         category = COALESCE($6, category), board = COALESCE($7, board), pe = COALESCE($8, pe), dividend_yield = COALESCE($9, dividend_yield),
+         listed = TRUE, updated_at = now()
+       WHERE symbol = $1 RETURNING symbol`,
+      [r.symbol, r.name, ind, ind ? sectorOf(ind) : null, instrumentType(r.symbol, ind), r.category, r.board, r.pe, r.dividendYield]
     );
-    n += r.length;
+    updated += res.length;
   }
-  return { companies: codes.length, updated: n, industries: new Set(m.values()).size };
+  if (rows.length > 300) await q("UPDATE companies SET listed = FALSE WHERE NOT (symbol = ANY($1)) AND listed IS DISTINCT FROM FALSE", [rows.map((r) => r.symbol)]);
+  await setMeta("companyListAt", new Date().toISOString());
+  await logSync("companyList", true, updated, `${rows.length} securities from ${via}${withSector ? "" : " (no sectors on this source)"}`, started);
+  return { listed: rows.length, updated, via, withSector };
 }
 
 /** Store dividends found in DSE announcements as record-date actions for everyone. */
@@ -521,6 +545,7 @@ export async function dailyJob() {
     }
   }
   out.members = await syncMembers().catch((e) => (e as Error).message);
+  out.companyList = await syncCompanyList().catch((e) => (e as Error).message);
   out.companies = await syncCompanies(6).catch((e) => (e as Error).message);
   // New dividend announcements across the market, then a rotating batch of company news pages.
   out.dividends = await fetchNews()

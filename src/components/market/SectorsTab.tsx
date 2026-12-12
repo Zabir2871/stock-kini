@@ -6,6 +6,7 @@ import { useApi } from "@/lib/client";
 import { Chart, axis, cssVar } from "../Chart";
 import { Seg, Empty, Skeleton } from "../ui";
 import { pct, mn, n2, tone } from "@/lib/shared/format";
+import { SectionTitle, T } from "../Tip";
 
 type Level = "sector" | "industry";
 type Size = "value" | "mcap";
@@ -111,7 +112,7 @@ export function SectorsTab({ board, day }: { board: BoardRow[]; day: string | nu
       </div>
 
       <section className="panel">
-        <div className="panel-head"><h2>Market map{day ? `, ${day}` : ", today"}</h2><span className="hint">Green rose, red fell. Click a box to open the company.</span></div>
+        <div className="panel-head"><SectionTitle>Market map{day ? `, ${day}` : ", today"}</SectionTitle><span className="hint">Green rose, red fell. Click a box to open the company.</span></div>
         <div className="p-2">
           {board.length ? (
             <Chart option={treemap} height={520} onClick={(p) => p.data?.pctv !== undefined && router.push(`/company/${encodeURIComponent(p.name)}${day ? `?date=${day}` : ""}`)} />
@@ -122,7 +123,7 @@ export function SectorsTab({ board, day }: { board: BoardRow[]; day: string | nu
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>{level === "sector" ? "Sector" : "Industry"} performance</h2></div>
+        <div className="panel-head"><SectionTitle>{level === "sector" ? "Sector" : "Industry"} performance</SectionTitle></div>
         {isLoading ? (
           <div className="p-4"><Skeleton h={300} /></div>
         ) : !table.length ? (
@@ -131,7 +132,7 @@ export function SectorsTab({ board, day }: { board: BoardRow[]; day: string | nu
           <div className="scroll-thin overflow-x-auto">
             <table className="tbl">
               <thead>
-                <tr><th>{level === "sector" ? "Sector" : "Industry"}</th><th>Index</th><th>Day</th><th>1 month</th><th>3 months</th><th>1 year</th><th>Up / down</th><th>Turnover</th><th className="hidden md:table-cell">Market cap</th></tr>
+                <tr><th>{level === "sector" ? "Sector" : "Industry"}</th><th><T>Index</T></th><th><T>Day</T></th><th>1 month</th><th>3 months</th><th>1 year</th><th><T>Up / down</T></th><th><T>Turnover</T></th><th className="hidden md:table-cell"><T>Market cap</T></th></tr>
               </thead>
               <tbody>
                 {table.map((g) => (
@@ -154,7 +155,7 @@ export function SectorsTab({ board, day }: { board: BoardRow[]; day: string | nu
 
       {lines && (
         <section className="panel">
-          <div className="panel-head"><h2>{level === "sector" ? "Sector" : "Industry"} indices over time</h2><span className="hint">Click names in the legend to add or remove lines</span></div>
+          <div className="panel-head"><SectionTitle>{level === "sector" ? "Sector" : "Industry"} indices over time</SectionTitle><span className="hint">Click names in the legend to add or remove lines</span></div>
           <div className="p-2"><Chart option={lines} height={420} /></div>
         </section>
       )}

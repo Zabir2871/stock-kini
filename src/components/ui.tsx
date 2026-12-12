@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { tone } from "@/lib/shared/format";
 import { useToasts } from "@/lib/client";
+import { T, Tip } from "./Tip";
 
 export function Change({ v, children, className = "" }: { v: number | null | undefined; children: ReactNode; className?: string }) {
   return <span className={`fig ${tone(v)} ${className}`}>{children}</span>;
@@ -92,10 +93,10 @@ export function Empty({ icon = "info", title, children, action }: { icon?: strin
   );
 }
 
-export function Stat({ label, value, sub, className = "" }: { label: ReactNode; value: ReactNode; sub?: ReactNode; className?: string }) {
+export function Stat({ label, value, sub, className = "", help }: { label: ReactNode; value: ReactNode; sub?: ReactNode; className?: string; help?: string }) {
   return (
     <div className={className}>
-      <div className="stat-label">{label}</div>
+      <div className="stat-label">{help ? <Tip text={help}>{label}</Tip> : <T>{label}</T>}</div>
       <div className="stat-value">{value}</div>
       {sub && <div className="text-sm">{sub}</div>}
     </div>

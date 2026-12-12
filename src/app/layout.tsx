@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Toaster } from "@/components/ui";
+import { TipLayer } from "@/components/Tip";
 
 export const metadata: Metadata = {
   title: "Stock Kini",
@@ -29,6 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         {children}
         <Toaster />
+        <TipLayer />
       </body>
     </html>
   );

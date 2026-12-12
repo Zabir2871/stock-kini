@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { route, body } from "@/lib/api";
 import { requireAdmin } from "@/lib/auth";
-import { refreshLive, syncRange, syncMembers, syncCompanies, dailyJob, syncCompany, syncPE, syncIndustries, scanDividends, saveDividendNotices } from "@/lib/market";
+import { refreshLive, syncRange, syncMembers, syncCompanies, dailyJob, syncCompany, syncPE, syncCompanyList, scanDividends, saveDividendNotices } from "@/lib/market";
 import { fetchNews } from "@/lib/dse/source";
 import { processOpenOrders } from "@/lib/trading";
 
@@ -11,7 +11,7 @@ export const POST = route(async (req) => {
   await requireAdmin();
   const b = z
     .object({
-      job: z.enum(["live", "range", "members", "companies", "company", "daily", "orders", "pe", "industries", "dividends", "marketNews"]),
+      job: z.enum(["live", "range", "members", "companies", "company", "daily", "orders", "pe", "industries", "companyList", "dividends", "marketNews"]),
       from: z.string().optional(),
       to: z.string().optional(),
       symbol: z.string().optional(),
@@ -40,7 +40,8 @@ export const POST = route(async (req) => {
     case "pe":
       return syncPE();
     case "industries":
-      return syncIndustries();
+    case "companyList":
+      return syncCompanyList();
     case "dividends":
       return scanDividends(b.limit ?? 8);
     case "marketNews":

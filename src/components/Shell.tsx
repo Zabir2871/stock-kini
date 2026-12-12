@@ -8,12 +8,14 @@ import { useLive } from "@/lib/live";
 import { n2, pct, tone, ago } from "@/lib/shared/format";
 import { Modal, Switch } from "./ui";
 import { CompanyLogo } from "./CompanyLogo";
+import { Avatar } from "./Avatar";
 
 interface User {
   id: number;
   username: string;
   displayName: string;
   role: "user" | "admin";
+  avatar?: string | null;
 }
 
 const NAV = [
@@ -93,7 +95,7 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
         clearTimeout(gTimer);
         gTimer = setTimeout(() => (g = false), 900);
       } else if (g) {
-        const n = [...NAV, { href: "/admin", key: "s" }].find((x) => x.key === e.key);
+        const n = [...NAV, { href: "/admin", key: "s" }, { href: "/help", key: "h" }].find((x) => x.key === e.key);
         if (n) router.push(n.href);
         g = false;
       }
@@ -145,7 +147,7 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
         <div className="mt-auto flex flex-col gap-3 border-t border-white/10 p-4 text-sm">
           <MarketStatus phase={phase} updatedAt={live?.state.updatedAt ?? null} dark />
           <div className="flex items-center gap-2">
-            <span className="fig grid h-8 w-8 place-items-center rounded-full bg-accent font-bold text-accent-ink">{user.displayName.slice(0, 1).toUpperCase()}</span>
+            <Link href="/account" title="Account and avatar"><Avatar spec={user.avatar} name={user.displayName} size={32} /></Link>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-bold text-white">{user.displayName}</span>
               <span className="block truncate text-xs">{user.role === "admin" ? "Superuser" : `@${user.username}`}</span>
@@ -158,6 +160,9 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
             </button>
           </div>
           <Switch dark checked={tapeOn} onChange={setTapeOn} label={<span className="text-xs">Price ribbon</span>} />
+          <Link href="/help" className={`flex items-center gap-1.5 text-xs hover:text-white ${path.startsWith("/help") ? "text-white" : ""}`}>
+            <Icon name="info" size={15} /> Help and glossary
+          </Link>
           <button className="flex items-center gap-1.5 text-xs hover:text-white" onClick={() => setHelp(true)}>
             <Icon name="keyboard" size={15} /> Keyboard shortcuts
           </button>
@@ -173,6 +178,9 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
           </Link>
           <span className="ml-auto" />
           <MarketStatus phase={phase} updatedAt={live?.state.updatedAt ?? null} dark compact />
+          <Link href="/help" className="btn btn-ghost btn-icon text-white" aria-label="Help and glossary">
+            <Icon name="info" />
+          </Link>
           <button className="btn btn-ghost btn-icon text-white" aria-label="Search" onClick={() => setPalette(true)}>
             <Icon name="search" />
           </button>
@@ -217,6 +225,7 @@ export function Shell({ user, children }: { user: User; children: React.ReactNod
             [["g", "j"], "Journal"],
             [["g", "r"], "Reports"],
             [["g", "a"], "Account"],
+            [["g", "h"], "Help and glossary"],
             [["b"], "Buy (on a company page)"],
             [["s"], "Sell (on a company page)"],
             [["f"], "Open forecasts (on a company page)"],
@@ -318,6 +327,7 @@ function Palette({ open, onClose, admin, onLogout }: { open: boolean; onClose: (
       { kind: "page", label: "Journal", href: "/journal", icon: "journal" },
       { kind: "page", label: "Reports and downloads", href: "/reports", icon: "report" },
       { kind: "page", label: "Account, backups and balance", href: "/account", icon: "account" },
+      { kind: "page", label: "Help and glossary", href: "/help", icon: "info" },
       ...(admin ? [{ kind: "page", label: "Superuser console", href: "/admin", icon: "admin" }] : []),
       { kind: "action", label: "Sign out", href: "#logout", icon: "logout" },
     ];

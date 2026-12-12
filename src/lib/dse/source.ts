@@ -144,6 +144,7 @@ export interface LiveRow {
   trades: number | null;
   valueMn: number | null;
   volume: number | null;
+  board?: string | null;
 }
 
 function finishLive(r: LiveRow): LiveRow {
@@ -157,7 +158,19 @@ export async function fetchLivePrices(): Promise<{ rows: LiveRow[]; via: string 
   try {
     const { data, via } = await getJson("api/live/prices");
     let objs = colsToObjects(data);
-    if (objs.some((o) => "board" in o)) objs = objs.filter((o) => String(o.board).toUpperCase() === "PUBLIC");
+    if (objs.some((o) => "board" in o)) {
+      // One row per trading code: the main (PUBLIC) board when it exists, otherwise the board it trades on
+      // (treasury and corporate bonds trade on DEBT / YIELD boards and would otherwise be missing).
+      const best = new Map<string, any>();
+      for (const o of objs) {
+        const code = String(o.code ?? o.tradingCode ?? o.symbol ?? "").trim();
+        if (!code) continue;
+        const cur = best.get(code);
+        const pub = String(o.board).toUpperCase() === "PUBLIC";
+        if (!cur || (pub && String(cur.board).toUpperCase() !== "PUBLIC") || (!pub && String(cur.board).toUpperCase() !== "PUBLIC" && (num(o.volume) || 0) > (num(cur.volume) || 0))) best.set(code, o);
+      }
+      objs = [...best.values()];
+    }
     const scale = toMillions(objs.map((o) => num(o.value)));
     const rows = objs
       .map((o) =>
@@ -174,6 +187,7 @@ export async function fetchLivePrices(): Promise<{ rows: LiveRow[]; via: string 
           trades: num(o.trades ?? o.trade),
           valueMn: num(o.value) == null ? null : (num(o.value) as number) * scale,
           volume: num(o.volume),
+          board: o.board ? String(o.board).toUpperCase() : null,
         })
       )
       .filter((r) => r.symbol);
@@ -678,36 +692,126 @@ export async function fetchAllPE(): Promise<Map<string, number>> {
   throw new Error(errs.join("; "));
 }
 
-/* ---------------- industry of every company (legacy industry listing) ---------------- */
+/* ---------------- every listed security (dse.com.bd/companies) ---------------- */
 
-export async function fetchIndustries(): Promise<Map<string, string>> {
-  const { html } = await getLegacyHtml("by_industrylisting.php");
-  const links = new Map<string, string>();
-  for (const a of parse(html).querySelectorAll("a")) {
-    const href = a.getAttribute("href") || "";
-    const name = a.text.replace(/\s+/g, " ").trim();
-    if (/industryno=/i.test(href) && name) links.set(href, name);
+export interface ListedCompany {
+  symbol: string;
+  name: string | null;
+  sector: string | null; // DSE's sector name as published
+  category: string | null;
+  board: string | null;
+  pe: number | null;
+  dividendYield: number | null;
+  marketCap: number | null;
+}
+
+function toListed(o: any): ListedCompany | null {
+  const pickKey = (re: RegExp) => {
+    for (const [k, v] of Object.entries(o || {})) if (re.test(k) && v != null && typeof v !== "object") return v;
+    return null;
+  };
+  const symbol = String(o.code ?? o.tradingCode ?? o.symbol ?? pickKey(/^(code|trading_?code|symbol)$/i) ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9&.\-]{2,}$/.test(symbol)) return null;
+  const cat = o.category ?? o.marketCategory ?? pickKey(/categor/i);
+  return {
+    symbol,
+    name: (o.name ?? o.companyName ?? pickKey(/^(full_?)?name$|company_?name/i) ?? null) as string | null,
+    sector: (o.sector ?? o.sectorName ?? o.industry ?? pickKey(/sector|industry/i) ?? null) as string | null,
+    category: cat ? String(cat).trim().slice(0, 1).toUpperCase() : null,
+    board: (o.board ?? pickKey(/board/i) ?? null) as string | null,
+    pe: num(o.pe ?? o.peRatio ?? pickKey(/^pe$|p_?e_?ratio/i)),
+    dividendYield: num(o.dividendYield ?? pickKey(/dividend_?yield/i)),
+    marketCap: num(o.marketCap ?? pickKey(/market_?cap/i)),
+  };
+}
+
+/** Find the biggest list of company-like records in a page's data (code + sector). */
+function largestCompanyArray(rows: Map<string, any>): any[] {
+  let best: any[] = [];
+  const seen = new Set<any>();
+  const stack: any[] = [...rows.values()];
+  let n = 0;
+  while (stack.length && n++ < 300000) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== "object" || seen.has(cur)) continue;
+    seen.add(cur);
+    if (Array.isArray(cur)) {
+      if (cur.length > best.length && cur.length >= 50) {
+        const sample = cur.slice(0, 20).filter((x) => x && typeof x === "object" && !Array.isArray(x));
+        if (sample.length >= 10 && sample.filter((x) => ("code" in x || "tradingCode" in x || "symbol" in x) && ("sector" in x || "sectorName" in x || "industry" in x)).length >= 8) best = cur;
+      }
+      for (const x of cur) if (x && typeof x === "object") stack.push(x);
+    } else for (const v of Object.values(cur)) if (v && typeof v === "object") stack.push(v);
   }
-  if (!links.size) throw new Error("industry listing page has no industry links");
-  const out = new Map<string, string>();
-  const list = [...links.entries()];
-  for (let i = 0; i < list.length; i += 4) {
-    await Promise.all(
-      list.slice(i, i + 4).map(async ([href, name]) => {
-        try {
-          const { html: page } = await getLegacyHtml(href.replace(/^\//, "").replace(/^https?:\/\/[^/]+\//, ""));
-          for (const a of parse(page).querySelectorAll("a")) {
-            const m = (a.getAttribute("href") || "").match(/displayCompany\.php\?name=([^&"']+)/i);
-            if (m) out.set(decodeURIComponent(m[1]).trim().toUpperCase(), name);
-          }
-        } catch {
-          /* one industry failing does not stop the rest */
-        }
-      })
-    );
+  return best;
+}
+
+/**
+ * All securities listed on DSE (about 630: shares, mutual funds, bonds) with their sector and category.
+ * Tries a JSON endpoint, then the data inside the dse.com.bd/companies page, then its HTML table,
+ * and finally the legacy alphabetical list (codes only).
+ */
+export async function fetchCompanyList(): Promise<{ rows: ListedCompany[]; via: string; withSector: boolean }> {
+  const errs: string[] = [];
+  const done = (rows: ListedCompany[], via: string) => {
+    const uniq = [...new Map(rows.map((r) => [r.symbol, r])).values()];
+    const withSector = uniq.filter((r) => r.sector).length > uniq.length / 2;
+    mark("companyList", true, via);
+    return { rows: uniq, via, withSector };
+  };
+  try {
+    const { data, via } = await getJson("api/live/companies", {}, 25000);
+    const rows = colsToObjects(data).map(toListed).filter(Boolean) as ListedCompany[];
+    if (rows.length > 100) return done(rows, `${via}/api/live/companies`);
+    errs.push(`api/live/companies: ${rows.length} rows`);
+  } catch (e) {
+    errs.push(`api/live/companies: ${(e as Error).message}`);
   }
-  mark("industries", out.size > 0, "old.dsebd.org", out.size ? undefined : "no companies found");
-  return out;
+  for (const base of NEW_BASES) {
+    try {
+      const html = await (await get(`${base}/companies`, {}, 30000, 0)).text();
+      const rows = rscRows(html);
+      const arr = largestCompanyArray(rows);
+      if (arr.length) {
+        const list = arr.map((x) => toListed(rscResolve(x, rows))).filter(Boolean) as ListedCompany[];
+        if (list.length > 100) return done(list, `${base}/companies`);
+      }
+      // Server-rendered table as a fallback
+      const root = parse(html);
+      for (const table of root.querySelectorAll("table")) {
+        const trs = table.querySelectorAll("tr");
+        if (trs.length < 50) continue;
+        const head = trs[0].querySelectorAll("th,td").map((c: HTMLElement) => norm(c.text));
+        const ci = head.findIndex((h) => /^(TRADING )?CODE|SYMBOL/.test(h));
+        const si = head.findIndex((h) => /SECTOR|INDUSTRY/.test(h));
+        if (ci < 0) continue;
+        const ni = head.findIndex((h) => /NAME/.test(h));
+        const ki = head.findIndex((h) => /CATEGORY/.test(h));
+        const list = trs.slice(1).map((tr) => {
+          const cs = tr.querySelectorAll("td").map((c: HTMLElement) => c.text.replace(/\s+/g, " ").trim());
+          return toListed({ code: cs[ci], name: ni >= 0 ? cs[ni] : null, sector: si >= 0 ? cs[si] : null, category: ki >= 0 ? cs[ki] : null });
+        }).filter(Boolean) as ListedCompany[];
+        if (list.length > 100) return done(list, `${base}/companies (table)`);
+      }
+      errs.push(`${base}/companies: no company list found in the page (${html.length} bytes)`);
+    } catch (e) {
+      errs.push(`${base}/companies: ${(e as Error).message}`);
+    }
+  }
+  try {
+    const { html, via } = await getLegacyHtml("company_listing.php");
+    const codes = new Set<string>();
+    for (const a of parse(html).querySelectorAll("a")) {
+      const m = (a.getAttribute("href") || "").match(/displayCompany\.php\?name=([^&"']+)/i);
+      if (m) codes.add(decodeURIComponent(m[1]).trim().toUpperCase());
+    }
+    if (codes.size > 100) return done([...codes].map((symbol) => ({ symbol, name: null, sector: null, category: null, board: null, pe: null, dividendYield: null, marketCap: null })), `${via}/company_listing.php (codes only)`);
+    errs.push(`company_listing.php: ${codes.size} codes`);
+  } catch (e) {
+    errs.push(`company_listing.php: ${(e as Error).message}`);
+  }
+  mark("companyList", false, undefined, errs.join("; "));
+  throw new Error(errs.join("; "));
 }
 
 /* ---------------- news ---------------- */

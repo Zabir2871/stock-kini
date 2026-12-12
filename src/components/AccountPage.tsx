@@ -4,7 +4,9 @@ import { useApi, api, toast, downloadBlob, savedLogins, forgetLogin, setTheme, u
 import { mutate as globalMutate } from "swr";
 import { Icon } from "./Icon";
 import { Seg } from "./ui";
+import { AvatarPicker } from "./AvatarPicker";
 import { dateTime, n0 } from "@/lib/shared/format";
+import { SectionTitle } from "./Tip";
 
 export function AccountPage() {
   const { data: me, mutate } = useApi<{ user: any }>("/api/auth/me");
@@ -50,7 +52,7 @@ export function AccountPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel">
-          <div className="panel-head"><h2>Profile</h2></div>
+          <div className="panel-head"><SectionTitle>Profile</SectionTitle></div>
           <div className="flex flex-col gap-3 p-4">
             <div><label className="label" htmlFor="pdn">Name shown on reports</label><input id="pdn" className="input" value={prof.displayName} onChange={(e) => setProf({ ...prof, displayName: e.target.value })} /></div>
             <div className="grid grid-cols-2 gap-3">
@@ -66,7 +68,29 @@ export function AccountPage() {
         </section>
 
         <section className="panel">
-          <div className="panel-head"><h2>Password</h2></div>
+          <div className="panel-head"><SectionTitle>Avatar</SectionTitle></div>
+          <div className="p-4">
+            {me?.user && (
+              <AvatarPicker
+                name={me.user.displayName}
+                value={me.user.avatar}
+                onSave={async (v) => {
+                  try {
+                    await api("/api/account/avatar", { method: "PATCH", body: { avatar: v } });
+                    toast("Avatar updated.");
+                    mutate();
+                    location.reload();
+                  } catch (e) {
+                    toast((e as Error).message, "error");
+                  }
+                }}
+              />
+            )}
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="panel-head"><SectionTitle>Password</SectionTitle></div>
           <div className="flex flex-col gap-3 p-4">
             <div><label className="label" htmlFor="cpw">Current password</label><input id="cpw" type="password" className="input" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" /></div>
             <div><label className="label" htmlFor="npw">New password</label><input id="npw" type="password" className="input" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" minLength={6} /></div>
@@ -77,7 +101,7 @@ export function AccountPage() {
         <Backups />
 
         <section className="panel">
-          <div className="panel-head"><h2>One-tap logins</h2>{!!dev?.devices.length && <button className="btn btn-sm" onClick={() => removeDevice()}>Remove all</button>}</div>
+          <div className="panel-head"><SectionTitle>One-tap logins</SectionTitle>{!!dev?.devices.length && <button className="btn btn-sm" onClick={() => removeDevice()}>Remove all</button>}</div>
           {!dev?.devices.length ? (
             <p className="p-4 text-sm text-muted">Tick “Save this account for one-tap login” when signing in to skip the password next time on that device.</p>
           ) : (
@@ -140,7 +164,7 @@ function Backups() {
   }
   return (
     <section className="panel">
-      <div className="panel-head"><h2>Backups</h2></div>
+      <div className="panel-head"><SectionTitle>Backups</SectionTitle></div>
       <div className="flex flex-col gap-4 p-4">
         <div className="flex items-start gap-3">
           <p className="flex-1 text-sm text-muted">A backup is one JSON file with all your transactions, orders, reasoning, notes, forecasts and watchlist.</p>

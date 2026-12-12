@@ -234,3 +234,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS corporate_actions_unique ON corporate_actions 
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS details_attempted_at TIMESTAMPTZ;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS details_error TEXT;
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS news_scanned_at TIMESTAMPTZ;
+
+-- v2.1 ----------------------------------------------------------------------
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT;               -- "auto:<seed>" or an uploaded data: URI
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS industry_source TEXT;  -- dse-list | profile | manual
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS board TEXT;            -- PUBLIC | DEBT | YIELD | ...
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS listed BOOLEAN;        -- true when on DSE's company list
+ALTER TABLE live_quotes ADD COLUMN IF NOT EXISTS board TEXT;

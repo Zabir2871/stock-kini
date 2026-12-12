@@ -21,4 +21,5 @@ export interface BoardRow {
   volume: number | null;
   mcapMn: number | null;
   pe: number | null;
+  board?: string | null;
 }

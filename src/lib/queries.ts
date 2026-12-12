@@ -7,9 +7,12 @@ export type { BoardRow };
 const COMPANY_COLS = `c.name, c.industry, c.sector, c.category, c.instrument_type AS type, COALESCE(c.logo_override, c.logo_url) AS logo, c.website, c.indices, c.total_shares, c.pe`;
 
 export async function liveBoard(): Promise<BoardRow[]> {
+  // Every listed security, with today's quote where DSE has one (bonds and untraded shares have none).
   const rows = await q<any>(
-    `SELECT l.symbol, ${COMPANY_COLS}, l.ltp, l.open, l.high, l.low, l.close, l.ycp, l.change, l.change_pct, l.trades, l.value_mn, l.volume
-     FROM live_quotes l LEFT JOIN companies c ON c.symbol = l.symbol ORDER BY l.symbol`
+    `SELECT COALESCE(l.symbol, c.symbol) AS symbol, ${COMPANY_COLS}, COALESCE(l.board, c.board) AS board, l.ltp, l.open, l.high, l.low, l.close, l.ycp, l.change, l.change_pct, l.trades, l.value_mn, l.volume
+     FROM companies c FULL OUTER JOIN live_quotes l ON c.symbol = l.symbol
+     WHERE l.symbol IS NOT NULL OR c.listed IS TRUE
+     ORDER BY 1`
   );
   return rows.map(toBoard);
 }
@@ -50,6 +53,7 @@ function toBoard(r: any): BoardRow {
     valueMn: r.value_mn,
     volume: r.volume,
     mcapMn: r.total_shares && px ? (r.total_shares * px) / 1e6 : null,
+    board: r.board ?? null,
     pe: r.pe,
   };
 }

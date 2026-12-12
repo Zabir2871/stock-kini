@@ -11,6 +11,7 @@ export interface SessionUser {
   username: string;
   displayName: string;
   role: "user" | "admin";
+  avatar?: string | null;
 }
 
 function secret() {
@@ -52,12 +53,12 @@ export async function getUser(): Promise<SessionUser | null> {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret());
-    const row = await q1<{ id: number; username: string; display_name: string; role: string; disabled: boolean }>(
-      "SELECT id, username, display_name, role, disabled FROM users WHERE id = $1",
+    const row = await q1<{ id: number; username: string; display_name: string; role: string; disabled: boolean; avatar: string | null }>(
+      "SELECT id, username, display_name, role, disabled, avatar FROM users WHERE id = $1",
       [payload.uid]
     );
     if (!row || row.disabled) return null;
-    return { id: row.id, username: row.username, displayName: row.display_name, role: row.role === "admin" ? "admin" : "user" };
+    return { id: row.id, username: row.username, displayName: row.display_name, role: row.role === "admin" ? "admin" : "user", avatar: row.avatar };
   } catch {
     return null;
   }

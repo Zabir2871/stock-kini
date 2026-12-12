@@ -1,0 +1,5 @@
+symbol,name,industry,category,instrument_type,board,face_value,total_shares,eps,nav,pe,dividend_yield,website,logo_url,listed
+GP,Grameenphone Ltd.,Telecommunication,A,equity,PUBLIC,10,1350300022,28.45,41.49,10.6,8.2,grameenphone.com,,true
+IDLC,IDLC Finance PLC.,Financial Institutions,A,equity,PUBLIC,10,452000000,3.12,32.5,14.4,4.1,idlc.com,,true
+SQURPHARMA,Square Pharmaceuticals PLC.,Pharmaceuticals & Chemicals,A,equity,PUBLIC,10,886451010,22.1,148.3,9.8,5.0,squarepharma.com.bd,,true
+1JANATAMF,First Janata Bank Mutual Fund,Mutual Funds,A,mutual_fund,PUBLIC,10,,,,,,,,true

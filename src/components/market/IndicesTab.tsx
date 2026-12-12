@@ -4,6 +4,7 @@ import { useApi } from "@/lib/client";
 import { Chart, axis, cssVar } from "../Chart";
 import { Seg, Empty, Skeleton } from "../ui";
 import { n2, pct, mn, n0, date as fdate, tone } from "@/lib/shared/format";
+import { SectionTitle, T } from "../Tip";
 
 const RANGES = { "1M": 31, "3M": 92, "6M": 183, "1Y": 366, "3Y": 1096, All: 99999 } as const;
 type Range = keyof typeof RANGES;
@@ -125,37 +126,37 @@ export function IndicesTab() {
           </div>
         </div>
         <div className="grid grid-cols-2 gap-4 border-b border-line px-4 py-3 sm:grid-cols-4">
-          <div><div className="stat-label">Last close</div><div className="stat-value">{n2(last?.[code])}</div></div>
-          <div><div className="stat-label">Change over {range}</div><div className={`stat-value ${tone(chg)}`}>{pct(chg)}</div></div>
-          <div><div className="stat-label">Range high</div><div className="stat-value">{n2(hi)}</div></div>
-          <div><div className="stat-label">Range low</div><div className="stat-value">{n2(lo)}</div></div>
+          <div><div className="stat-label"><T>Last close</T></div><div className="stat-value">{n2(last?.[code])}</div></div>
+          <div><div className="stat-label"><T>Change over {range}</T></div><div className={`stat-value ${tone(chg)}`}>{pct(chg)}</div></div>
+          <div><div className="stat-label"><T>Range high</T></div><div className="stat-value">{n2(hi)}</div></div>
+          <div><div className="stat-label"><T>Range low</T></div><div className="stat-value">{n2(lo)}</div></div>
         </div>
         <div className="p-2">{main && <Chart option={main} height={420} />}</div>
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>DSEX, DSES and DS30 compared</h2><span className="hint">% change from the start of the range</span></div>
+        <div className="panel-head"><SectionTitle>DSEX, DSES and DS30 compared</SectionTitle><span className="hint">% change from the start of the range</span></div>
         <div className="p-2">{compare && <Chart option={compare} height={300} />}</div>
       </section>
 
       <section className="panel">
-        <div className="panel-head"><h2>Today, minute by minute</h2></div>
+        <div className="panel-head"><SectionTitle>Today, minute by minute</SectionTitle></div>
         <div className="p-2">
           {intraday ? <Chart option={intraday} height={300} /> : <Empty icon="clock" title="No intraday ticks">They are recorded while the market is open and someone has Stock Kini open.</Empty>}
         </div>
       </section>
 
       <section className="panel xl:col-span-2">
-        <div className="panel-head"><h2>Monthly returns of {code.toUpperCase()}</h2></div>
+        <div className="panel-head"><SectionTitle>Monthly returns of {code.toUpperCase()}</SectionTitle></div>
         <div className="p-2">{heat ? <Chart option={heat} height={Math.max(180, 60 + 34 * new Set((data?.history || []).map((r) => r.date.slice(0, 4))).size)} /> : <Empty title="Needs at least two months of history" />}</div>
       </section>
 
       <section className="panel xl:col-span-2">
-        <div className="panel-head"><h2>Recent sessions</h2></div>
+        <div className="panel-head"><SectionTitle>Recent sessions</SectionTitle></div>
         <div className="scroll-thin max-h-[420px] overflow-auto">
           <table className="tbl">
             <thead>
-              <tr><th>Date</th><th>DSEX</th><th>DSES</th><th>DS30</th><th>Trades</th><th>Volume</th><th>Turnover</th><th>Market cap</th></tr>
+              <tr><th><T>Date</T></th><th><T>DSEX</T></th><th><T>DSES</T></th><th><T>DS30</T></th><th><T>Trades</T></th><th><T>Volume</T></th><th><T>Turnover</T></th><th><T>Market cap</T></th></tr>
             </thead>
             <tbody>
               {[...(data?.history || [])].reverse().slice(0, 60).map((r, i, arr) => {

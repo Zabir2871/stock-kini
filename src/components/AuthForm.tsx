@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, savedLogins, saveLogin, forgetLogin, toast, type SavedLogin } from "@/lib/client";
 import { Icon, Mark } from "./Icon";
+import { Avatar } from "./Avatar";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
@@ -46,8 +47,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               remember: f.remember,
               rememberDevice: f.rememberDevice,
             };
-      const r = await api<{ deviceToken: string | null; user: { username: string; displayName: string } }>(`/api/auth/${mode}`, { body });
-      if (r.deviceToken) saveLogin({ username: r.user.username, displayName: r.user.displayName, token: r.deviceToken, savedAt: new Date().toISOString() });
+      const r = await api<{ deviceToken: string | null; user: { username: string; displayName: string; avatar?: string | null } }>(`/api/auth/${mode}`, { body });
+      if (r.deviceToken) saveLogin({ username: r.user.username, displayName: r.user.displayName, token: r.deviceToken, savedAt: new Date().toISOString(), avatar: r.user.avatar ?? null });
       router.replace(next);
       router.refresh();
     } catch (e) {
@@ -88,7 +89,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <ul className="grid grid-cols-3 gap-4 border-t border-white/15 pt-6 text-sm">
           <li><span className="fig block text-2xl text-accent">T+2</span>settlement, like DSE</li>
           <li><span className="fig block text-2xl text-accent">±10%</span>circuit breaker bands</li>
-          <li><span className="fig block text-2xl text-accent">12</span>forecasting models</li>
+          <li><span className="fig block text-2xl text-accent">14</span>forecasting models</li>
         </ul>
       </aside>
 
@@ -114,7 +115,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 {saved.map((s) => (
                   <div key={s.username} className="flex items-center gap-2">
                     <button type="button" disabled={busy} onClick={() => quick(s)} className="panel flex flex-1 items-center gap-3 px-3 py-2.5 text-left hover:border-accent">
-                      <span className="fig grid h-9 w-9 place-items-center rounded-full bg-accent-soft font-bold text-accent-ink">{s.displayName.slice(0, 1).toUpperCase()}</span>
+                      <Avatar spec={s.avatar} name={s.displayName} size={36} />
                       <span className="flex-1">
                         <span className="block font-bold">{s.displayName}</span>
                         <span className="hint">@{s.username} · one tap to continue</span>

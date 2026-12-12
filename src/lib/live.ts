@@ -15,6 +15,7 @@ export interface LiveResponse {
   };
   board: BoardRow[];
   days: { first: string | null; last: string | null; n: number };
+  listed?: number | null;
   refreshError: string | null;
 }
 

@@ -5,6 +5,7 @@ import { q, q1 } from "@/lib/db";
 import { createSession, newDeviceToken, HttpError } from "@/lib/auth";
 import { getRules } from "@/lib/market";
 import { dhakaToday } from "@/lib/shared/rules";
+import { randomAvatar } from "@/lib/shared/avatar";
 
 const Schema = z.object({
   username: z.string().trim().min(3, "at least 3 characters").max(32).regex(/^[A-Za-z0-9_.-]+$/, "letters, numbers, dot, dash or underscore only"),
@@ -24,9 +25,9 @@ export const POST = route(async (req) => {
   if (exists) throw new HttpError(409, "That username is taken. Try another.");
   const rules = await getRules();
   const hash = await bcrypt.hash(b.password, 10);
-  const u = await q1<{ id: number }>(
-    "INSERT INTO users (username, display_name, password_hash, student_id, course) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-    [b.username, b.displayName, hash, b.studentId || null, b.course || null]
+  const u = await q1<{ id: number; avatar: string }>(
+    "INSERT INTO users (username, display_name, password_hash, student_id, course, avatar) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, avatar",
+    [b.username, b.displayName, hash, b.studentId || null, b.course || null, randomAvatar()]
   );
   const amount = b.startingBalance ?? rules.defaultStartingBalance;
   const date = b.startDate && b.startDate <= dhakaToday() ? b.startDate : dhakaToday();
@@ -38,5 +39,5 @@ export const POST = route(async (req) => {
     await q("INSERT INTO device_tokens (user_id, token_hash, label) VALUES ($1,$2,$3)", [u!.id, t.hash, req.headers.get("user-agent")?.slice(0, 120) || null]);
     deviceToken = t.raw;
   }
-  return { ok: true, deviceToken, user: { id: u!.id, username: b.username, displayName: b.displayName } };
+  return { ok: true, deviceToken, user: { id: u!.id, username: b.username, displayName: b.displayName, avatar: u!.avatar } };
 });

@@ -12,6 +12,7 @@ import { Board } from "./Board";
 import { IndicesTab } from "./IndicesTab";
 import { SectorsTab } from "./SectorsTab";
 import { MoversTab } from "./MoversTab";
+import { WelcomeCard } from "../HelpPage";
 
 type Tab = "board" | "indices" | "sectors" | "movers";
 
@@ -104,6 +105,7 @@ export function MarketPage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <WelcomeCard />
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <div className="mr-auto">
           <h1 className="text-[2rem]">{day ? `Closing board, ${fdate(past?.date || day)}` : "Dhaka Stock Exchange"}</h1>
@@ -193,7 +195,7 @@ export function MarketPage() {
           {(isLoading && !day) || (pastLoading && day) ? (
             <Skeleton h={420} />
           ) : tab === "board" ? (
-            <Board rows={board} past={day ? past?.date || day : null} />
+            <Board rows={board} past={day ? past?.date || day : null} listed={live?.listed ?? null} />
           ) : tab === "indices" ? (
             <IndicesTab />
           ) : tab === "sectors" ? (

@@ -81,6 +81,7 @@ export interface SavedLogin {
   displayName: string;
   token: string;
   savedAt: string;
+  avatar?: string | null;
 }
 const KEY = "sk_saved_logins";
 export function savedLogins(): SavedLogin[] {
